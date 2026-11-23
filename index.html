@@ -1,0 +1,2339 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="theme-color" content="#bf0000" />
+  <link rel="manifest" href="manifest.json" />
+  <title>楽天ペイ → マネーフォワード ME 明細変換アプリ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --foreground: #0f172a;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --primary: #bf0000;
+      --primary-foreground: #ffffff;
+      --secondary: #f1f5f9;
+      --secondary-foreground: #334155;
+      --muted-foreground: #64748b;
+      --error: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0f172a;
+        --foreground: #f8fafc;
+        --card: #1e293b;
+        --border: #334155;
+        --primary: #ef4444;
+        --primary-foreground: #ffffff;
+        --secondary: #334155;
+        --secondary-foreground: #e2e8f0;
+        --muted-foreground: #94a3b8;
+        --error: #f87171;
+      }
+    }
+    * { -webkit-tap-highlight-color: transparent; }
+    input, select, button, textarea { font-size: 14px; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen pb-16">
+
+  <!-- ヘッダー -->
+  <header class="sticky top-0 z-30 bg-[var(--card)] border-b border-[var(--border)] px-4 py-3 shadow-sm">
+    <div class="max-w-3xl mx-auto flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-bold text-sm shrink-0">楽</span>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-bold leading-tight truncate">楽天ペイ → マネーフォワード ME 変換</h1>
+          <p class="text-xs text-[var(--muted-foreground)] truncate">スクショ読込・辞書自動分類・PayPay形式CSV出力</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 text-xs shrink-0">
+        <span id="dictCountBadge" class="hidden sm:inline-block px-2 py-1 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] font-medium">辞書: 0件</span>
+        <button type="button" onclick="openOcrSettingsModal()" title="OCR方式・APIキー設定" class="px-2.5 py-1 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 font-semibold transition-colors">
+          ⚙️ OCR設定
+        </button>
+        <button type="button" onclick="clearImagesAndTransactions()" title="添付済みのスクショ画像と読み込んだ明細を一括クリア" class="px-2.5 py-1 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--error)] hover:bg-[var(--error)]/10 font-semibold transition-colors">
+          🗑️ 一括クリア
+        </button>
+      </div>
+    </div>
+
+    <!-- ナビゲーションタブ -->
+    <div class="max-w-3xl mx-auto mt-3 grid grid-cols-3 gap-1 bg-[var(--background)] p-1 rounded-lg border border-[var(--border)]">
+      <button id="tabBtn1" type="button" onclick="switchTab(1)" class="py-2 px-2 rounded-md text-xs sm:text-sm font-semibold transition-all bg-[var(--primary)] text-[var(--primary-foreground)]">
+        ① スクショ読込
+      </button>
+      <button id="tabBtn2" type="button" onclick="switchTab(2)" class="py-2 px-2 rounded-md text-xs sm:text-sm font-semibold transition-all text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+        ② 確認・承認 <span id="itemCountBadge" class="ml-1 px-1.5 py-0.5 rounded-full text-xs font-bold bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)]">0</span>
+      </button>
+      <button id="tabBtn3" type="button" onclick="switchTab(3)" class="py-2 px-2 rounded-md text-xs sm:text-sm font-semibold transition-all text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
+        ③ 辞書・設定
+      </button>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ -->
+  <main class="max-w-3xl mx-auto px-3 sm:px-4 pt-4 space-y-4">
+
+    <!-- ==================== タブ1：スクショ読込 ==================== -->
+    <section id="tabPanel1" class="space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div>
+          <h2 class="text-sm font-bold">1. 楽天ペイ利用履歴のスクリーンショットを選択（複数枚OK）</h2>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+            スマホのカメラロールやPCから複数枚まとめて添付できます。読み取り後、辞書と照合して「② 確認・承認」画面へ進みます。
+          </p>
+        </div>
+
+        <!-- ファイル選択エリア -->
+        <label for="imageInput" id="dropZone" class="flex flex-col items-center justify-center border-2 border-dashed border-[var(--border)] hover:border-[var(--primary)] rounded-xl p-6 cursor-pointer transition-colors bg-[var(--background)] text-center">
+          <svg class="w-8 h-8 text-[var(--primary)] mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+          </svg>
+          <span class="text-sm font-bold text-[var(--foreground)]">タップしてスクリーンショットを選択（複数枚可）</span>
+          <span class="text-xs text-[var(--muted-foreground)] mt-1">またはここに画像をドラッグ＆ドロップ / Ctrl+V で貼り付け</span>
+          <input id="imageInput" type="file" accept="image/*" multiple class="hidden" onchange="handleFilesSelected(event)" />
+        </label>
+
+        <!-- 選択された画像のプレビュー一覧 -->
+        <div id="imagePreviewContainer" class="hidden space-y-2 pt-2">
+          <div class="flex items-center justify-between text-xs">
+            <span id="selectedImagesLabel" class="font-semibold text-[var(--primary)]">添付済みスクリーンショット: 0枚</span>
+            <button type="button" onclick="clearSelectedImages()" class="text-[var(--error)] hover:underline font-medium">画像のみクリア</button>
+          </div>
+          <div id="imagePreviewGrid" class="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-60 overflow-y-auto p-1"></div>
+        </div>
+
+        <!-- ステータスメッセージ -->
+        <div id="ocrStatusBox" class="hidden rounded-lg p-3 text-xs border border-[var(--border)] bg-[var(--background)] whitespace-pre-line leading-relaxed"></div>
+
+        <!-- 統合された単一の読み取り実行ボタン -->
+        <div class="pt-1 space-y-2.5">
+          <button id="runOcrMainBtn" type="button" onclick="runImageExtraction()" class="w-full py-3.5 px-4 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] font-bold text-sm shadow-sm hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center gap-2">
+            <span>🔍 選択した画像を読み取る</span>
+          </button>
+
+          <!-- 現在のOCR設定ステータス表示（控えめに1行で表示＆ワンタップで設定ダイアログを開く） -->
+          <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs">
+            <div class="flex items-center gap-2">
+              <span class="text-[var(--muted-foreground)]">使用OCR:</span>
+              <span id="currentOcrModeLabel" class="font-bold text-[var(--foreground)]">Google Cloud Vision OCR</span>
+              <span id="inlineApiKeyBadge" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)]">未設定</span>
+            </div>
+            <button type="button" onclick="openOcrSettingsModal()" class="text-[var(--primary)] hover:underline font-semibold">
+              ⚙️ OCR方式・APIキーを変更
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== タブ2：確認・手動変更・承認 ==================== -->
+    <section id="tabPanel2" class="hidden space-y-4">
+
+      <!-- 読み取り完了メッセージバナー -->
+      <div id="extractionResultNotice" class="hidden rounded-xl p-3 border border-[var(--primary)] bg-[var(--card)] text-xs flex items-center justify-between gap-2">
+        <span id="extractionResultText" class="font-semibold"></span>
+        <button type="button" onclick="switchTab(1)" class="px-2.5 py-1 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] font-medium shrink-0">画像を追加・変更</button>
+      </div>
+
+      <!-- 完了・分割通知バナー（承認後に表示） -->
+      <div id="exportNotificationBanner" class="hidden rounded-xl p-4 border-2 border-[var(--primary)] bg-[var(--card)] shadow-md space-y-3">
+        <div id="exportNotificationMessage" class="text-sm font-bold"></div>
+        <div id="exportDownloadList" class="space-y-2"></div>
+        <div class="text-xs text-[var(--muted-foreground)] bg-[var(--background)] p-3 rounded-lg border border-[var(--border)] space-y-1">
+          <div class="font-bold text-[var(--foreground)]">📱 マネーフォワード MEアプリでの取り込み手順：</div>
+          <div>1. 上の<b>「スマホで共有（マネーフォワード MEで開く）」</b>（またはダウンロードしたCSVの共有）から『マネーフォワード ME』を選択</div>
+          <div>2. プレビュー画面の<b>「支出元、入金先一括変更」</b>をタップし、<b>『楽天ペイ』口座</b>を選択して保存</div>
+          <div>3. アプリの「家計簿」＞「未分類」から、先頭の<b>【カテゴリ名】</b>を目印にチェックを入れてカテゴリ一括変更！</div>
+        </div>
+      </div>
+
+      <!-- 確認・一括操作バー -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold">2. カテゴリの確認と手動変更（承認前プレビュー）</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              中項目が設定されている場合は【中項目名】、未設定の場合は【大項目名】がCSVの取引先先頭に付与されます。
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="clearImagesAndTransactions()" class="px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--error)] hover:bg-[var(--error)]/10 text-xs font-semibold">
+              🗑️ 画像・明細を一括クリア
+            </button>
+            <button type="button" onclick="addEmptyRow()" class="px-3 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-semibold">
+              ＋ 行を手動追加
+            </button>
+          </div>
+        </div>
+
+        <!-- 便利オプション -->
+        <div class="flex flex-wrap items-center gap-4 pt-2 border-t border-[var(--border)] text-xs">
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input id="syncSameStoreCheckbox" type="checkbox" checked class="accent-[var(--primary)] w-4 h-4" />
+            <span>同じ「取引先」のカテゴリ変更を他の行にも連動させる</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input id="autoLearnDictCheckbox" type="checkbox" checked class="accent-[var(--primary)] w-4 h-4" />
+            <span>承認時に「取引先 → 大項目・中項目」を辞書へ自動保存する</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input id="prefixCategoryToStoreCheckbox" type="checkbox" checked class="accent-[var(--primary)] w-4 h-4" />
+            <span>CSVの取引先名の先頭に【中項目（または大項目）】を付与する</span>
+          </label>
+        </div>
+
+        <!-- サマリー表示 -->
+        <div class="grid grid-cols-3 gap-2 pt-1 text-center">
+          <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg p-2">
+            <div class="text-xs text-[var(--muted-foreground)]">明細件数</div>
+            <div id="summaryTotalCount" class="text-sm sm:text-base font-bold font-mono">0件</div>
+          </div>
+          <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg p-2">
+            <div class="text-xs text-[var(--muted-foreground)]">合計金額</div>
+            <div id="summaryTotalAmount" class="text-sm sm:text-base font-bold font-mono">¥0</div>
+          </div>
+          <div class="bg-[var(--background)] border border-[var(--border)] rounded-lg p-2">
+            <div class="text-xs text-[var(--muted-foreground)]">出力ファイル数</div>
+            <div id="summaryFileCount" class="text-sm sm:text-base font-bold font-mono">0個</div>
+          </div>
+        </div>
+
+        <!-- 並び替え（ソート）バー -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)] text-xs">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-semibold text-[var(--muted-foreground)]">並び順：</span>
+            <button id="sortFieldImageBtn" type="button" onclick="setListSortField('image')" class="px-2.5 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] font-semibold">📷 画像順</button>
+            <button id="sortFieldDateBtn" type="button" onclick="setListSortField('date')" class="px-2.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold">📅 日付順</button>
+            <button id="sortFieldAmountBtn" type="button" onclick="setListSortField('amount')" class="px-2.5 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] font-semibold">💴 値段順</button>
+          </div>
+          <div class="flex items-center gap-1 bg-[var(--background)] p-0.5 rounded-lg border border-[var(--border)]">
+            <button id="sortDirAscBtn" type="button" onclick="setListSortDir('asc')" class="px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold">↑ 昇順</button>
+            <button id="sortDirDescBtn" type="button" onclick="setListSortDir('desc')" class="px-2.5 py-1 rounded-md text-[var(--muted-foreground)] font-semibold">↓ 降順</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 重複チェック通知・絞り込みフィルタバー（重複候補があるとき自動表示） -->
+      <div id="duplicateAlertBar" class="hidden bg-[var(--card)] border-2 border-amber-500/70 rounded-xl p-3 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div id="duplicateSummaryText" class="font-bold text-amber-600 dark:text-amber-400"></div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button id="filterAllBtn" type="button" onclick="setListFilter('all')" class="px-2.5 py-1 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold">すべて表示</button>
+            <button id="filterDupBtn" type="button" onclick="setListFilter('dup')" class="px-2.5 py-1 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-semibold">重複候補のみ</button>
+            <button id="filterIncludedBtn" type="button" onclick="setListFilter('included')" class="px-2.5 py-1 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-semibold">出力対象のみ</button>
+          </div>
+        </div>
+        <p class="text-[11px] text-[var(--muted-foreground)]">
+          ※「🔗 つなぎ目重複」は自動で出力OFF（グレーアウト）にしています。必要な明細であれば左のチェックを入れ直すと復活します。「⚠️ 重複の可能性あり」は確認して不要ならチェックを外してください。
+        </p>
+      </div>
+
+      <!-- 明細リスト -->
+      <div id="transactionsListContainer" class="space-y-2"></div>
+
+      <!-- 承認・CSV作成フッターバー -->
+      <div class="sticky bottom-3 z-20 bg-[var(--card)] border-2 border-[var(--primary)] rounded-xl p-3 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div class="text-xs">
+          <span id="approvalStatusText" class="font-bold">内容を確認し、問題なければ承認ボタンを押してください。</span>
+        </div>
+        <button type="button" onclick="approveAndGenerateCSV()" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] font-bold text-sm shadow hover:opacity-95 active:scale-[0.99] transition-all">
+          ✅ 承認してPayPay形式CSVを作成
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== タブ3：辞書・カテゴリ設定 ==================== -->
+    <section id="tabPanel3" class="hidden space-y-4">
+
+      <!-- ☁️ Googleスプレッドシート自動同期カード -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold">☁️ Googleスプレッドシート自動同期（PC・スマホ共有）</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              Google Apps Script（GAS）のウェブアプリURLを設定すると、PCとスマホの間で「辞書」と「カテゴリ」を自動共有できます。
+            </p>
+          </div>
+          <span id="cloudSyncStatusBadge" class="px-2.5 py-1 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-semibold">
+            未設定
+          </span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[var(--border)]">
+          <input
+            id="gasSyncUrlInput"
+            type="url"
+            placeholder="https://script.google.com/macros/s/.../exec"
+            class="flex-1 px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs font-mono"
+          />
+          <button
+            type="button"
+            onclick="saveGasSyncUrl()"
+            class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-bold text-xs shrink-0"
+          >
+            URLを保存して同期
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onclick="syncPullFromGoogleSheet(true)"
+              class="px-3 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] font-semibold hover:opacity-90"
+            >
+              ⬇️ スプレッドシートから読込
+            </button>
+            <button
+              type="button"
+              onclick="syncPushToGoogleSheet(true)"
+              class="px-3 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] font-semibold hover:opacity-90"
+            >
+              ⬆️ スプレッドシートへ保存
+            </button>
+          </div>
+          <span id="cloudSyncMessage" class="text-[11px] text-[var(--muted-foreground)]"></span>
+        </div>
+      </div>
+
+      <!-- 辞書管理カード（大項目＋中項目対応） -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div>
+          <h2 class="text-sm font-bold">📖 辞書機能（取引先・キーワード → 大項目・中項目の初期値）</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">
+            登録されたキーワードが「取引先」または「取引内容」に含まれる場合、指定した大項目・中項目を初期値としてセットします。
+          </p>
+        </div>
+
+        <!-- 新規辞書ルール追加フォーム -->
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-[var(--border)]">
+          <input id="newDictKeyword" type="text" placeholder="取引先・キーワード（例：ローソン、自販機）" class="sm:col-span-4 px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs" />
+          <select id="newDictMajorCategory" onchange="updateNewDictSubOptions()" class="sm:col-span-3 px-2.5 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs font-semibold"></select>
+          <select id="newDictSubCategory" class="sm:col-span-3 px-2.5 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs"></select>
+          <button type="button" onclick="addDictionaryEntryFromForm()" class="sm:col-span-2 py-2 px-3 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-bold text-xs">
+            辞書に追加
+          </button>
+        </div>
+
+        <!-- 登録済み辞書一覧 -->
+        <div id="dictionaryListContainer" class="divide-y divide-[var(--border)] max-h-80 overflow-y-auto border border-[var(--border)] rounded-lg bg-[var(--background)]"></div>
+
+        <!-- 辞書のバックアップ -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs">
+          <div class="flex gap-2">
+            <button type="button" onclick="exportDictionaryJson()" class="px-3 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] font-medium">
+              辞書・カテゴリを書き出し (JSON)
+            </button>
+            <label class="px-3 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] font-medium cursor-pointer">
+              JSONを読み込み
+              <input type="file" accept=".json" class="hidden" onchange="importDictionaryJson(event)" />
+            </label>
+          </div>
+          <button type="button" onclick="resetDictionaryToDefault()" class="text-[var(--muted-foreground)] hover:text-[var(--error)]">
+            初期辞書に戻す
+          </button>
+        </div>
+      </div>
+
+      <!-- カテゴリ一覧管理カード（大項目アコーディオン＋中項目ツリーUI） -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold">🏷️ カテゴリ管理（大項目・中項目）</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">
+              各大項目をタップして開くと、その配下の中項目の追加・削除や大項目名の変更ができます。
+            </p>
+          </div>
+          <button type="button" onclick="resetCategoriesToDefault()" class="text-xs text-[var(--muted-foreground)] hover:text-[var(--error)]">
+            初期カテゴリに戻す
+          </button>
+        </div>
+
+        <!-- 大項目アコーディオン一覧 -->
+        <div id="categoryTreeContainer" class="space-y-1.5"></div>
+
+        <!-- 新しい大項目を追加 -->
+        <div class="flex gap-2 pt-2 border-t border-[var(--border)]">
+          <input id="newMajorCategoryInput" type="text" placeholder="新しい大項目名を追加..." class="flex-1 px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs" />
+          <button type="button" onclick="addMajorCategory()" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold text-xs">
+            ＋ 大項目を追加
+          </button>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- ==================== OCR・API設定モーダル（ダイアログ） ==================== -->
+  <div id="ocrSettingsModal" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4" onclick="handleModalBackdropClick(event)">
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-[var(--border)] pb-3">
+        <h3 class="text-base font-bold">⚙️ OCR方式・APIキー設定</h3>
+        <button type="button" onclick="closeOcrSettingsModal()" class="w-8 h-8 rounded-lg hover:bg-[var(--secondary)] text-[var(--muted-foreground)] font-bold">✕</button>
+      </div>
+
+      <!-- 1. 使用するOCR方式の選択 -->
+      <div class="space-y-2">
+        <label class="text-xs font-bold block">使用するOCR方式</label>
+        <div class="space-y-2 text-xs">
+          <label class="flex items-start gap-2.5 p-3 rounded-xl border border-[var(--border)] bg-[var(--background)] cursor-pointer hover:border-[var(--primary)]">
+            <input type="radio" name="ocrEngineRadio" value="vision" class="mt-0.5 accent-[var(--primary)]" onchange="toggleApiKeySectionVisibility()" />
+            <div>
+              <div class="font-bold text-sm">Google Cloud Vision OCR（推奨・高精度）</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">月1,000枚まで無料。スマホ・PC両対応で99%以上の高精度。</div>
+            </div>
+          </label>
+          <label class="flex items-start gap-2.5 p-3 rounded-xl border border-[var(--border)] bg-[var(--background)] cursor-pointer hover:border-[var(--primary)]">
+            <input type="radio" name="ocrEngineRadio" value="local" class="mt-0.5 accent-[var(--primary)]" onchange="toggleApiKeySectionVisibility()" />
+            <div>
+              <div class="font-bold text-sm">Windows標準OCR（API不要・オフライン）</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">PCのローカルサーバー起動時のみ利用可能。回数制限なし。</div>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <!-- 2. Google Cloud Vision APIキー設定 -->
+      <div id="modalVisionApiKeyBox" class="space-y-2 pt-2 border-t border-[var(--border)]">
+        <div class="flex items-center justify-between">
+          <label for="visionApiKeyInput" class="text-xs font-bold">Google Cloud Vision APIキー</label>
+          <span id="modalApiKeyStatusBadge" class="text-[11px] px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">未設定</span>
+        </div>
+        <div class="flex gap-1.5">
+          <input id="visionApiKeyInput" type="password" placeholder="AIzaSy... (APIキーを入力)" class="flex-1 px-3 py-2 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs font-mono" />
+          <button id="toggleApiKeyVisBtn" type="button" onclick="toggleApiKeyVisibility()" class="px-3 py-2 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-semibold shrink-0">
+            👁️ 表示
+          </button>
+        </div>
+        <p class="text-[11px] text-[var(--muted-foreground)]">
+          ※APIキーはこの端末のブラウザ内（localStorage）にのみ保存されます。
+        </p>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border)]">
+        <button type="button" onclick="closeOcrSettingsModal()" class="px-4 py-2 rounded-xl bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-semibold">キャンセル</button>
+        <button type="button" onclick="saveOcrSettingsAndClose()" class="px-5 py-2 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold">保存して閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 0. 安全なストレージ関数
+    // =========================================================================
+    const memoryStorage = {};
+    function safeGetStorage(key) {
+      try {
+        return window.localStorage.getItem(key);
+      } catch (e) {
+        return memoryStorage[key] || null;
+      }
+    }
+    function safeSetStorage(key, value) {
+      memoryStorage[key] = value;
+      try {
+        window.localStorage.setItem(key, value);
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // 1. 初期データ定義（マネーフォワード ME準拠の大項目18種＋代表的な中項目）
+    // =========================================================================
+    const DEFAULT_CATEGORY_TREE = [
+      { name: "収入", subs: ["給与", "一時所得", "事業・副業", "配当所得", "不動産所得", "その他入金"] },
+      { name: "食費", subs: ["食料品", "外食", "朝ご飯", "昼ご飯", "晩ご飯", "カフェ", "その他食費"] },
+      { name: "日用品", subs: ["日用品", "子育て用品", "ドラッグストア", "おこづかい", "ペット用品", "タバコ", "その他日用品"] },
+      { name: "趣味・娯楽", subs: ["アウトドア", "ゴルフ", "スポーツ", "映画・音楽・ゲーム", "本", "旅行", "レジャー", "イベント", "その他趣味・娯楽"] },
+      { name: "交際費", subs: ["飲み会", "プレゼント", "冠婚葬祭", "その他交際費"] },
+      { name: "交通費", subs: ["電車", "バス", "タクシー", "飛行機", "その他交通費"] },
+      { name: "衣服・美容", subs: ["衣服", "クリーニング", "美容院・理髪", "化粧品", "アクセサリー", "その他衣服・美容"] },
+      { name: "健康・医療", subs: ["フィットネス", "ボディケア", "医療費", "薬", "その他健康・医療"] },
+      { name: "自動車", subs: ["ガソリン", "駐車場", "車検・整備", "高速料金", "自動車ローン", "その他自動車"] },
+      { name: "教養・教育", subs: ["書籍", "新聞・雑誌", "習い事", "学費", "塾", "受験料", "その他教養・教育"] },
+      { name: "特別な支出", subs: ["家具・家電", "住宅・リフォーム", "その他特別な支出"] },
+      { name: "現金・カード", subs: ["ATM引き出し", "電子マネー", "カード引き落とし", "使途不明金", "その他現金・カード"] },
+      { name: "水道・光熱費", subs: ["電気代", "ガス・灯油代", "水道代", "その他水道・光熱費"] },
+      { name: "通信費", subs: ["携帯電話", "固定電話", "インターネット", "放送視聴料", "情報サービス", "宅配便・運送", "切手・はがき", "その他通信費"] },
+      { name: "住宅", subs: ["家賃・地代", "ローン返済", "管理費・積立金", "地震・火災保険", "その他住宅"] },
+      { name: "税・社会保障", subs: ["所得税・住民税", "年金", "健康保険", "その他税・社会保障"] },
+      { name: "保険", subs: ["生命保険", "医療保険", "その他保険"] },
+      { name: "その他", subs: ["仕送り", "事業経費", "事業原価", "雑費", "その他"] }
+    ];
+
+    const DEFAULT_DICTIONARY = [
+      { keyword: "セブン-イレブン", category: "食費", subCategory: "食料品" },
+      { keyword: "ファミリーマート", category: "食費", subCategory: "食料品" },
+      { keyword: "ローソン", category: "食費", subCategory: "食料品" },
+      { keyword: "イオン", category: "食費", subCategory: "食料品" },
+      { keyword: "ウエルシア", category: "日用品", subCategory: "ドラッグストア" },
+      { keyword: "マツモトキヨシ", category: "日用品", subCategory: "ドラッグストア" },
+      { keyword: "スギ薬局", category: "日用品", subCategory: "ドラッグストア" },
+      { keyword: "ダイソー", category: "日用品", subCategory: "日用品" },
+      { keyword: "マクドナルド", category: "食費", subCategory: "外食" },
+      { keyword: "スターバックス", category: "食費", subCategory: "カフェ" },
+      { keyword: "ドトール", category: "食費", subCategory: "カフェ" }
+    ];
+
+    const MAX_ITEMS_PER_CSV = 100;
+
+    // アプリ状態
+    let categoryTree = [];     // [{ name: "食費", subs: ["食料品", ...] }, ...]
+    let expandedMajorSet = new Set(["食費"]); // アコーディオン展開中の大項目名
+    let dictionary = [];       // [{ keyword, category, subCategory }]
+    let ocrEngineMode = "vision"; // "vision" | "local"
+    let selectedImages = [];
+    let transactions = [];
+    let generatedCsvFiles = [];
+    let listFilterMode = "all"; // "all" | "dup" | "included"
+    let listSortField = "date"; // "image" | "date" | "amount"
+    let listSortDir = "asc";    // "asc" | "desc"
+    let gasSyncUrl = "";        // Google Apps Script ウェブアプリURL
+    let lastSavedCloudSnapshot = ""; // 変更検知用スナップショット
+    let cloudPushTimer = null;  // 自動保存デバウンスタイマー
+    let isAppInitialized = false;
+
+    // =========================================================================
+    // 2. 初期化・マイグレーション（旧形式データの安全な自動変換）
+    // =========================================================================
+    function cloneDefaultCategoryTree() {
+      return DEFAULT_CATEGORY_TREE.map((c) => ({ name: c.name, subs: [...c.subs] }));
+    }
+
+    function initApp() {
+      // カテゴリツリー読み込み（旧フラット配列からの自動移行に対応）
+      try {
+        const savedTree = safeGetStorage("rp_mf_category_tree");
+        if (savedTree) {
+          const parsed = JSON.parse(savedTree);
+          if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0] === "object") {
+            categoryTree = parsed.map((c) => ({
+              name: String(c.name || ""),
+              subs: Array.isArray(c.subs) ? c.subs.map(String) : []
+            }));
+          } else {
+            categoryTree = cloneDefaultCategoryTree();
+          }
+        } else {
+          // 旧バージョンでカスタマイズされていた大項目があれば引き継ぎつつ標準中項目を付与
+          const oldFlat = safeGetStorage("rp_mf_categories");
+          if (oldFlat) {
+            const flatArr = JSON.parse(oldFlat);
+            if (Array.isArray(flatArr) && flatArr.length > 0) {
+              categoryTree = flatArr.map((name) => {
+                const def = DEFAULT_CATEGORY_TREE.find((d) => d.name === name);
+                return { name, subs: def ? [...def.subs] : [] };
+              });
+            } else {
+              categoryTree = cloneDefaultCategoryTree();
+            }
+          } else {
+            categoryTree = cloneDefaultCategoryTree();
+          }
+        }
+      } catch (e) {
+        categoryTree = cloneDefaultCategoryTree();
+      }
+
+      // 辞書読み込み（旧形式の subCategory なしデータにも対応）
+      try {
+        const savedDict = safeGetStorage("rp_mf_dictionary");
+        if (savedDict) {
+          const parsed = JSON.parse(savedDict);
+          dictionary = Array.isArray(parsed)
+            ? parsed.map((d) => ({
+                keyword: String(d.keyword || ""),
+                category: String(d.category || "食費"),
+                subCategory: String(d.subCategory || "")
+              }))
+            : DEFAULT_DICTIONARY.map((d) => ({ ...d }));
+        } else {
+          dictionary = DEFAULT_DICTIONARY.map((d) => ({ ...d }));
+        }
+      } catch (e) {
+        dictionary = DEFAULT_DICTIONARY.map((d) => ({ ...d }));
+      }
+
+      // OCR方式とAPIキーの読み込み
+      ocrEngineMode = safeGetStorage("rp_mf_ocr_mode") || "vision";
+      const savedKey = safeGetStorage("rp_mf_vision_api_key") || "";
+      document.getElementById("visionApiKeyInput").value = savedKey;
+      updateOcrStatusUI();
+
+      // Googleスプレッドシート自動同期URLの読み込み
+      gasSyncUrl = (safeGetStorage("rp_mf_gas_sync_url") || "").trim();
+      const gasInput = document.getElementById("gasSyncUrlInput");
+      if (gasInput) gasInput.value = gasSyncUrl;
+
+      // クリップボード貼り付け・ドラッグ＆ドロップ対応
+      window.addEventListener("paste", handlePasteEvent);
+      const dropZone = document.getElementById("dropZone");
+      dropZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropZone.classList.add("border-[var(--primary)]");
+      });
+      dropZone.addEventListener("dragleave", () => {
+        dropZone.classList.remove("border-[var(--primary)]");
+      });
+      dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropZone.classList.remove("border-[var(--primary)]");
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          addImageFiles(Array.from(e.dataTransfer.files));
+        }
+      });
+
+      // 初期スナップショットを記録（初期描画で不要なクラウド保存が走らないようにする）
+      lastSavedCloudSnapshot = JSON.stringify({ categoryTree, dictionary });
+
+      renderCategorySettings();
+      renderDictionarySettings();
+      renderTransactionsList();
+      isAppInitialized = true;
+
+      // 同期URLが設定済みなら起動時にスプレッドシートから最新データを自動取得
+      if (gasSyncUrl) {
+        syncPullFromGoogleSheet(false, false);
+      } else {
+        updateCloudSyncBadge("未設定", "neutral");
+      }
+    }
+
+    function saveState(skipCloudPush = false) {
+      safeSetStorage("rp_mf_category_tree", JSON.stringify(categoryTree));
+      safeSetStorage("rp_mf_dictionary", JSON.stringify(dictionary));
+      updateDictCountBadge();
+
+      if (isAppInitialized && !skipCloudPush && gasSyncUrl) {
+        const currentSnapshot = JSON.stringify({ categoryTree, dictionary });
+        if (currentSnapshot !== lastSavedCloudSnapshot) {
+          scheduleCloudPush();
+        }
+      }
+    }
+
+    function updateDictCountBadge() {
+      const badge = document.getElementById("dictCountBadge");
+      if (!badge) return;
+      badge.textContent = gasSyncUrl
+        ? `☁️ 辞書: ${dictionary.length}件`
+        : `辞書: ${dictionary.length}件`;
+    }
+
+    // =========================================================================
+    // 2.5 Googleスプレッドシート（GAS）クラウド自動同期
+    // =========================================================================
+    function formatTimeHHMM(date) {
+      const hh = String(date.getHours()).padStart(2, "0");
+      const mm = String(date.getMinutes()).padStart(2, "0");
+      return `${hh}:${mm}`;
+    }
+
+    function updateCloudSyncBadge(text, type = "neutral") {
+      const badge = document.getElementById("cloudSyncStatusBadge");
+      if (!badge) return;
+      badge.textContent = text;
+      badge.className = "px-2.5 py-1 rounded-full text-xs font-semibold ";
+      if (type === "success") {
+        badge.className += "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+      } else if (type === "syncing") {
+        badge.className += "bg-blue-500/15 text-blue-700 dark:text-blue-300";
+      } else if (type === "error") {
+        badge.className += "bg-red-500/15 text-red-700 dark:text-red-300";
+      } else {
+        badge.className += "bg-[var(--secondary)] text-[var(--secondary-foreground)]";
+      }
+    }
+
+    function setCloudSyncMessage(msg, isError = false) {
+      const el = document.getElementById("cloudSyncMessage");
+      if (!el) return;
+      el.textContent = msg;
+      el.className = isError
+        ? "text-[11px] text-[var(--error)] font-medium"
+        : "text-[11px] text-[var(--muted-foreground)]";
+    }
+
+    async function saveGasSyncUrl() {
+      const input = document.getElementById("gasSyncUrlInput");
+      const url = (input ? input.value : "").trim();
+
+      if (!url) {
+        gasSyncUrl = "";
+        safeSetStorage("rp_mf_gas_sync_url", "");
+        updateCloudSyncBadge("未設定", "neutral");
+        setCloudSyncMessage("クラウド同期を解除しました。");
+        updateDictCountBadge();
+        return;
+      }
+
+      if (!url.startsWith("https://")) {
+        setCloudSyncMessage("「https://」から始まるGASのウェブアプリURLを入力してください。", true);
+        return;
+      }
+
+      gasSyncUrl = url;
+      safeSetStorage("rp_mf_gas_sync_url", gasSyncUrl);
+      updateDictCountBadge();
+      // 初回接続時：スプレッドシートが空であれば現在の辞書・カテゴリを自動アップロードする
+      await syncPullFromGoogleSheet(true, true);
+    }
+
+    async function syncPullFromGoogleSheet(manual = false, pushIfEmpty = false) {
+      if (!gasSyncUrl) {
+        if (manual) setCloudSyncMessage("先にGASのウェブアプリURLを入力して保存してください。", true);
+        return;
+      }
+
+      updateCloudSyncBadge("⏳ 読込中...", "syncing");
+      if (manual) setCloudSyncMessage("スプレッドシートからデータを取得しています...");
+
+      try {
+        const res = await fetch(gasSyncUrl, { method: "GET" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!data || !data.ok) throw new Error((data && data.error) || "不正なレスポンスです");
+
+        const remoteCats = Array.isArray(data.categoryTree) ? data.categoryTree : [];
+        const remoteDict = Array.isArray(data.dictionary) ? data.dictionary : [];
+
+        // スプレッドシートがまだ空の場合
+        if (remoteCats.length === 0 && remoteDict.length === 0) {
+          if (pushIfEmpty) {
+            setCloudSyncMessage("スプレッドシートが空のため、現在の辞書・カテゴリを初期保存します...");
+            await syncPushToGoogleSheet(manual);
+            return;
+          }
+          updateCloudSyncBadge(`☁️ 同期済 (${formatTimeHHMM(new Date())})`, "success");
+          setCloudSyncMessage("スプレッドシートはまだ空です。「⬆️ スプレッドシートへ保存」で反映できます。");
+          return;
+        }
+
+        if (remoteCats.length > 0) {
+          categoryTree = remoteCats.map((c) => ({
+            name: String(c.name || ""),
+            subs: Array.isArray(c.subs) ? c.subs.map(String) : []
+          }));
+        }
+        if (remoteDict.length > 0) {
+          dictionary = remoteDict.map((d) => ({
+            keyword: String(d.keyword || ""),
+            category: String(d.category || "食費"),
+            subCategory: String(d.subCategory || "")
+          }));
+        }
+
+        lastSavedCloudSnapshot = JSON.stringify({ categoryTree, dictionary });
+        saveState(true);
+        renderCategorySettings();
+        renderDictionarySettings();
+        renderTransactionsList();
+
+        updateCloudSyncBadge(`☁️ 同期済 (${formatTimeHHMM(new Date())})`, "success");
+        setCloudSyncMessage(
+          `最新データを読み込みました（辞書: ${dictionary.length}件 / 大項目: ${categoryTree.length}件）`
+        );
+      } catch (err) {
+        updateCloudSyncBadge("⚠️ 同期エラー", "error");
+        setCloudSyncMessage(
+          `読込エラー: ${err.message}（GASのアクセス権が「全員」になっているか確認してください）`,
+          true
+        );
+      }
+    }
+
+    function scheduleCloudPush() {
+      if (!gasSyncUrl) return;
+      clearTimeout(cloudPushTimer);
+      cloudPushTimer = setTimeout(() => {
+        syncPushToGoogleSheet(false);
+      }, 800);
+    }
+
+    async function syncPushToGoogleSheet(manual = false) {
+      if (!gasSyncUrl) {
+        if (manual) setCloudSyncMessage("先にGASのウェブアプリURLを入力して保存してください。", true);
+        return;
+      }
+
+      updateCloudSyncBadge("⏳ 保存中...", "syncing");
+      if (manual) setCloudSyncMessage("スプレッドシートへ保存しています...");
+
+      try {
+        // CORSプリフライトを回避するため text/plain としてJSONを送信
+        const res = await fetch(gasSyncUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ dictionary, categoryTree })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!data || !data.ok) throw new Error((data && data.error) || "保存に失敗しました");
+
+        lastSavedCloudSnapshot = JSON.stringify({ categoryTree, dictionary });
+        updateCloudSyncBadge(`☁️ 同期済 (${formatTimeHHMM(new Date())})`, "success");
+        setCloudSyncMessage(
+          `スプレッドシートへ保存しました（辞書: ${dictionary.length}件 / 大項目: ${categoryTree.length}件）`
+        );
+      } catch (err) {
+        updateCloudSyncBadge("⚠️ 同期エラー", "error");
+        setCloudSyncMessage(`保存エラー: ${err.message}`, true);
+      }
+    }
+
+    function getMajorCategoryNames() {
+      return categoryTree.map((c) => c.name);
+    }
+
+    function getSubCategoriesForMajor(majorName) {
+      const found = categoryTree.find((c) => c.name === majorName);
+      return found ? found.subs : [];
+    }
+
+    // =========================================================================
+    // 3. OCR・API設定モーダル制御
+    // =========================================================================
+    function openOcrSettingsModal() {
+      const modal = document.getElementById("ocrSettingsModal");
+      const radios = document.querySelectorAll('input[name="ocrEngineRadio"]');
+      radios.forEach((r) => {
+        r.checked = r.value === ocrEngineMode;
+      });
+      const savedKey = safeGetStorage("rp_mf_vision_api_key") || "";
+      const keyInput = document.getElementById("visionApiKeyInput");
+      keyInput.value = savedKey;
+      keyInput.type = "password";
+      document.getElementById("toggleApiKeyVisBtn").textContent = "👁️ 表示";
+      toggleApiKeySectionVisibility();
+      updateOcrStatusUI();
+      modal.classList.remove("hidden");
+    }
+
+    function closeOcrSettingsModal() {
+      document.getElementById("ocrSettingsModal").classList.add("hidden");
+    }
+
+    function handleModalBackdropClick(event) {
+      if (event.target === document.getElementById("ocrSettingsModal")) {
+        closeOcrSettingsModal();
+      }
+    }
+
+    function toggleApiKeySectionVisibility() {
+      const selected = document.querySelector('input[name="ocrEngineRadio"]:checked')?.value || "vision";
+      const box = document.getElementById("modalVisionApiKeyBox");
+      if (selected === "vision") {
+        box.classList.remove("opacity-50");
+      } else {
+        box.classList.add("opacity-50");
+      }
+    }
+
+    function toggleApiKeyVisibility() {
+      const input = document.getElementById("visionApiKeyInput");
+      const btn = document.getElementById("toggleApiKeyVisBtn");
+      if (input.type === "password") {
+        input.type = "text";
+        btn.textContent = "🙈 隠す";
+      } else {
+        input.type = "password";
+        btn.textContent = "👁️ 表示";
+      }
+    }
+
+    function saveOcrSettingsAndClose() {
+      const selectedMode = document.querySelector('input[name="ocrEngineRadio"]:checked')?.value || "vision";
+      const key = document.getElementById("visionApiKeyInput").value.trim();
+
+      ocrEngineMode = selectedMode;
+      safeSetStorage("rp_mf_ocr_mode", ocrEngineMode);
+      safeSetStorage("rp_mf_vision_api_key", key);
+      updateOcrStatusUI();
+      closeOcrSettingsModal();
+
+      const modeLabel = ocrEngineMode === "vision" ? "Google Cloud Vision OCR" : "Windows標準OCR";
+      showStatusMessage(`✅ OCR設定を保存しました（使用OCR: ${modeLabel}）`, "info");
+    }
+
+    function updateOcrStatusUI() {
+      const key = safeGetStorage("rp_mf_vision_api_key") || "";
+      const modeLabelEl = document.getElementById("currentOcrModeLabel");
+      const inlineBadge = document.getElementById("inlineApiKeyBadge");
+      const modalBadge = document.getElementById("modalApiKeyStatusBadge");
+
+      if (ocrEngineMode === "vision") {
+        modeLabelEl.textContent = "Google Cloud Vision OCR";
+        if (key) {
+          inlineBadge.textContent = "APIキー設定済";
+          inlineBadge.className = "px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--primary)]/15 text-[var(--primary)]";
+        } else {
+          inlineBadge.textContent = "APIキー未設定";
+          inlineBadge.className = "px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 text-amber-700 dark:text-amber-300";
+        }
+      } else {
+        modeLabelEl.textContent = "Windows標準OCR（オフライン）";
+        inlineBadge.textContent = "API不要";
+        inlineBadge.className = "px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[var(--secondary)] text-[var(--secondary-foreground)]";
+      }
+
+      if (key) {
+        modalBadge.textContent = "設定済";
+        modalBadge.className = "text-[11px] px-2 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]";
+      } else {
+        modalBadge.textContent = "未設定";
+        modalBadge.className = "text-[11px] px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]";
+      }
+    }
+
+    // =========================================================================
+    // 4. タブ切り替え・辞書照合ロジック（大項目＋中項目）
+    // =========================================================================
+    function switchTab(tabIndex) {
+      [1, 2, 3].forEach((idx) => {
+        const panel = document.getElementById(`tabPanel${idx}`);
+        const btn = document.getElementById(`tabBtn${idx}`);
+        if (idx === tabIndex) {
+          panel.classList.remove("hidden");
+          btn.className = "py-2 px-2 rounded-md text-xs sm:text-sm font-semibold transition-all bg-[var(--primary)] text-[var(--primary-foreground)]";
+        } else {
+          panel.classList.add("hidden");
+          btn.className = "py-2 px-2 rounded-md text-xs sm:text-sm font-semibold transition-all text-[var(--muted-foreground)] hover:text-[var(--foreground)]";
+        }
+      });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function resolveCategoryFromDictionary(storeName, contentText = "支払い") {
+      const normalizedStore = (storeName || "").trim();
+      const normalizedContent = (contentText || "").trim();
+
+      // 1. 完全一致
+      for (const entry of dictionary) {
+        if (entry.keyword === normalizedStore) {
+          return { category: entry.category, subCategory: entry.subCategory || "", source: "辞書一致" };
+        }
+      }
+
+      // 2. 部分一致
+      for (const entry of dictionary) {
+        if (
+          entry.keyword &&
+          (normalizedStore.includes(entry.keyword) || normalizedContent.includes(entry.keyword))
+        ) {
+          return { category: entry.category, subCategory: entry.subCategory || "", source: "辞書一致" };
+        }
+      }
+
+      // 3. 一般キーワードによる自動推測
+      const rules = [
+        { kw: ["自販機", "コカコーラ", "サントリー", "カフェ", "スターバックス"], cat: "食費", sub: "カフェ" },
+        { kw: ["食堂", "マクドナルド", "レストラン", "ラーメン", "うどん", "そば"], cat: "食費", sub: "外食" },
+        { kw: ["ローソン", "セブン", "ファミマ", "マート", "スーパー", "弁当", "ベーカリー"], cat: "食費", sub: "食料品" },
+        { kw: ["薬局", "ドラッグ", "ウエルシア", "スギ", "マツキヨ"], cat: "日用品", sub: "ドラッグストア" },
+        { kw: ["ダイソー", "セリア", "ニトリ", "ホームセンター"], cat: "日用品", sub: "日用品" },
+        { kw: ["駅", "鉄道", "Suica", "ICOCA"], cat: "交通費", sub: "電車" },
+        { kw: ["バス"], cat: "交通費", sub: "バス" },
+        { kw: ["タクシー"], cat: "交通費", sub: "タクシー" },
+        { kw: ["病院", "クリニック", "歯科"], cat: "健康・医療", sub: "医療費" },
+        { kw: ["ユニクロ", "GU"], cat: "衣服・美容", sub: "衣服" },
+        { kw: ["美容", "理容", "ヘア"], cat: "衣服・美容", sub: "美容院・理髪" },
+        { kw: ["EXPO", "ＥＸＰＯ"], cat: "趣味・娯楽", sub: "イベント" },
+        { kw: ["映画", "ゲーム", "書店", "ブック"], cat: "趣味・娯楽", sub: "映画・音楽・ゲーム" }
+      ];
+      for (const rule of rules) {
+        if (rule.kw.some((k) => normalizedStore.includes(k) || normalizedContent.includes(k))) {
+          const validSubs = getSubCategoriesForMajor(rule.cat);
+          return {
+            category: rule.cat,
+            subCategory: validSubs.includes(rule.sub) ? rule.sub : "",
+            source: "自動推測"
+          };
+        }
+      }
+
+      return { category: getMajorCategoryNames()[1] || "食費", subCategory: "", source: "初期値" };
+    }
+
+    // =========================================================================
+    // 5. スクリーンショット添付処理
+    // =========================================================================
+    function handleFilesSelected(event) {
+      const files = Array.from(event.target.files || []);
+      addImageFiles(files);
+      event.target.value = "";
+    }
+
+    function handlePasteEvent(event) {
+      const items = event.clipboardData?.items;
+      if (!items) return;
+      const imageFiles = [];
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) imageFiles.push(file);
+        }
+      }
+      if (imageFiles.length > 0) {
+        addImageFiles(imageFiles);
+      }
+    }
+
+    function addImageFiles(files) {
+      const validFiles = files.filter((f) => f.type && f.type.startsWith("image/"));
+      if (validFiles.length === 0) {
+        showStatusMessage("画像ファイル（PNG / JPG等）を選択してください。", "error");
+        return;
+      }
+
+      let loadedCount = 0;
+      let duplicateCount = 0;
+
+      validFiles.forEach((file) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const dataUrl = e.target.result;
+          const isDup = selectedImages.some((existing) => existing.dataUrl === dataUrl);
+          if (isDup) {
+            duplicateCount++;
+          } else {
+            selectedImages.push({
+              name: file.name || `screenshot_${selectedImages.length + 1}.jpg`,
+              mimeType: file.type || "image/jpeg",
+              dataUrl
+            });
+          }
+          loadedCount++;
+          if (loadedCount === validFiles.length) {
+            renderSelectedImages();
+            const dupNotice = duplicateCount > 0 ? `（重複画像 ${duplicateCount}枚 を自動除外しました）` : "";
+            showStatusMessage(
+              `✅ 合計 ${selectedImages.length}枚 のスクリーンショットを添付しました${dupNotice}。\n下の「🔍 選択した画像を読み取る」を押してください。`,
+              "info"
+            );
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function renderSelectedImages() {
+      const container = document.getElementById("imagePreviewContainer");
+      const grid = document.getElementById("imagePreviewGrid");
+      const label = document.getElementById("selectedImagesLabel");
+
+      if (selectedImages.length === 0) {
+        container.classList.add("hidden");
+        grid.innerHTML = "";
+        return;
+      }
+
+      container.classList.remove("hidden");
+      label.textContent = `添付済みスクリーンショット: ${selectedImages.length}枚`;
+
+      grid.innerHTML = selectedImages
+        .map(
+          (img, idx) => `
+          <div class="relative group border border-[var(--border)] rounded-lg overflow-hidden bg-[var(--card)]">
+            <img src="${img.dataUrl}" alt="${escapeHtml(img.name)}" class="w-full h-24 object-cover" />
+            <div class="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-[var(--card)]/90 text-[10px] font-bold">
+              画像#${idx + 1}
+            </div>
+            <button type="button" onclick="removeSelectedImage(${idx})" class="absolute top-1 right-1 w-6 h-6 rounded-full bg-[var(--error)] text-white text-xs font-bold flex items-center justify-center shadow">
+              ×
+            </button>
+          </div>
+        `
+        )
+        .join("");
+    }
+
+    function removeSelectedImage(idx) {
+      selectedImages.splice(idx, 1);
+      renderSelectedImages();
+    }
+
+    function clearSelectedImages() {
+      selectedImages = [];
+      renderSelectedImages();
+      document.getElementById("ocrStatusBox").classList.add("hidden");
+    }
+
+    function showStatusMessage(msg, type = "info") {
+      const box = document.getElementById("ocrStatusBox");
+      box.classList.remove("hidden");
+      box.textContent = msg;
+      if (type === "error") {
+        box.className = "rounded-lg p-3 text-xs border-2 border-[var(--error)] text-[var(--error)] bg-[var(--background)] font-bold whitespace-pre-line leading-relaxed";
+      } else {
+        box.className = "rounded-lg p-3 text-xs border-2 border-[var(--primary)] text-[var(--foreground)] bg-[var(--background)] font-semibold whitespace-pre-line leading-relaxed";
+      }
+    }
+
+    // =========================================================================
+    // 6. OCR実行処理（設定された方式に応じて Vision API または Windows OCR を実行）
+    // =========================================================================
+    async function extractWithLocalWindowsOcr(imagesToProcess) {
+      const localRes = await fetch("http://127.0.0.1:18765/api/ocr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ images: imagesToProcess })
+      });
+      if (!localRes.ok) {
+        throw new Error(`ローカルOCRサーバーエラー (${localRes.status})`);
+      }
+      const data = await localRes.json();
+      if (!data.ok || !Array.isArray(data.items)) {
+        throw new Error(data.error || "ローカルOCR解析に失敗しました");
+      }
+      return data.items;
+    }
+
+    async function runImageExtraction() {
+      const btn = document.getElementById("runOcrMainBtn");
+
+      if (selectedImages.length === 0) {
+        showStatusMessage("⚠️ 画像がまだ添付されていません。上の点線枠をタップしてスクリーンショット画像を選択してください。", "error");
+        return;
+      }
+
+      btn.disabled = true;
+      btn.innerHTML = `<span>⏳ ${selectedImages.length}枚のスクリーンショットを読み取り中...</span>`;
+
+      try {
+        if (ocrEngineMode === "vision") {
+          const apiKey = safeGetStorage("rp_mf_vision_api_key") || "";
+          if (!apiKey) {
+            showStatusMessage("⚠️ Google Cloud Vision APIキーが未設定です。右上の「⚙️ OCR設定」からAPIキーを入力して保存してください。", "error");
+            openOcrSettingsModal();
+            return;
+          }
+
+          const allExtracted = [];
+          const BATCH_SIZE = 4;
+          const totalBatches = Math.ceil(selectedImages.length / BATCH_SIZE);
+
+          for (let bIdx = 0; bIdx < totalBatches; bIdx++) {
+            const startIdx = bIdx * BATCH_SIZE;
+            const endIdx = Math.min(startIdx + BATCH_SIZE, selectedImages.length);
+
+            showStatusMessage(
+              `🔍 Google Cloud Vision OCRで読み取り中（バッチ ${bIdx + 1}/${totalBatches}：画像#${startIdx + 1}〜#${endIdx} / 全${selectedImages.length}枚）...`,
+              "info"
+            );
+
+            const batchRequests = [];
+            for (let i = startIdx; i < endIdx; i++) {
+              const base64Content = selectedImages[i].dataUrl.split(",")[1];
+              batchRequests.push({
+                image: { content: base64Content },
+                features: [{ type: "DOCUMENT_TEXT_DETECTION" }],
+                imageContext: { languageHints: ["ja", "en"] }
+              });
+            }
+
+            const visionRes = await fetch(
+              `https://vision.googleapis.com/v1/images:annotate?key=${encodeURIComponent(apiKey)}`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ requests: batchRequests })
+              }
+            );
+
+            if (!visionRes.ok) {
+              const errText = await visionRes.text();
+              throw new Error(`Google Cloud Vision APIエラー (${visionRes.status}): ${errText}`);
+            }
+
+            const visionData = await visionRes.json();
+            const responses = visionData.responses || [];
+
+            responses.forEach((resp, offset) => {
+              const imgIndex = startIdx + offset;
+              if (resp.error) {
+                throw new Error(`画像#${imgIndex + 1} Visionエラー: ${resp.error.message}`);
+              }
+              const items = parseGoogleVisionResponse(resp, imgIndex);
+              allExtracted.push(...items);
+            });
+          }
+
+          if (allExtracted.length === 0) {
+            throw new Error("選択された画像から楽天ペイの利用明細を検出できませんでした。");
+          }
+
+          setTransactionsWithDictionary(
+            allExtracted,
+            `✅ Google Cloud Vision OCR読み取り完了：${selectedImages.length}枚の画像から合計 ${allExtracted.length}件 の明細を抽出しました。`
+          );
+          switchTab(2);
+          return;
+        } else {
+          // Windows標準OCR
+          showStatusMessage(`💻 Windows標準OCRで ${selectedImages.length}枚 の画像を読み取り中...`, "info");
+          const localItems = await extractWithLocalWindowsOcr(selectedImages);
+          if (localItems.length > 0) {
+            setTransactionsWithDictionary(
+              localItems,
+              `💻 Windows標準OCR読み取り完了：${selectedImages.length}枚の画像から合計 ${localItems.length}件 の明細を抽出しました。`
+            );
+            switchTab(2);
+            return;
+          }
+          throw new Error("画像から明細を検出できませんでした。");
+        }
+      } catch (err) {
+        showStatusMessage(`❌ 読み取りエラー: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `<span>🔍 選択した画像を読み取る</span>`;
+      }
+    }
+
+    // Google Cloud Vision API (DOCUMENT_TEXT_DETECTION) 座標パーサー
+    function parseGoogleVisionResponse(resp, imageIndex) {
+      const page = resp?.fullTextAnnotation?.pages?.[0];
+      if (!page) return [];
+
+      const pageW = page.width || 1000;
+      const pageH = page.height || 1000;
+      const words = [];
+
+      (page.blocks || []).forEach((block) => {
+        (block.paragraphs || []).forEach((para) => {
+          (para.words || []).forEach((word) => {
+            let text = "";
+            (word.symbols || []).forEach((sym) => {
+              text += sym.text || "";
+              const brk = sym.property?.detectedBreak?.type;
+              if (brk === "SPACE" || brk === "SURE_SPACE") {
+                text += " ";
+              }
+            });
+            text = text.trim();
+            if (!text) return;
+
+            const verts = word.boundingBox?.vertices || [];
+            if (verts.length < 4) return;
+            const xs = verts.map((v) => v.x || 0);
+            const ys = verts.map((v) => v.y || 0);
+            const xMin = Math.min(...xs);
+            const xMax = Math.max(...xs);
+            const yMin = Math.min(...ys);
+            const yMax = Math.max(...ys);
+            const cx = (xMin + xMax) / 2;
+            const cy = (yMin + yMax) / 2;
+            const h = Math.max(yMax - yMin, 1);
+
+            if (cx < pageW * 0.16 || cx > pageW * 0.93) return;
+            if (text === ">" || text === "〉" || text === "›") return;
+            if (cy > pageH * 0.92 && /^[|IlI1O0o◯〇△□◁▷<>〈〉]+$/.test(text)) return;
+
+            words.push({ text, xMin, xMax, yMin, yMax, cx, cy, h });
+          });
+        });
+      });
+
+      if (words.length === 0) return [];
+
+      words.sort((a, b) => a.cy - b.cy);
+      const rawLines = [];
+      words.forEach((w) => {
+        let matched = null;
+        for (const line of rawLines) {
+          if (Math.abs(w.cy - line.cy) <= Math.max(line.h * 0.6, w.h * 0.6, 8)) {
+            matched = line;
+            break;
+          }
+        }
+        if (matched) {
+          matched.words.push(w);
+          matched.cy = (matched.cy * (matched.words.length - 1) + w.cy) / matched.words.length;
+          matched.h = Math.max(matched.h, w.h);
+        } else {
+          rawLines.push({ cy: w.cy, h: w.h, words: [w] });
+        }
+      });
+
+      const parsedLines = [];
+      let headerBottomY = 0;
+
+      rawLines.forEach((line) => {
+        line.words.sort((a, b) => a.xMin - b.xMin);
+        const fullText = line.words.map((w) => w.text).join("").replace(/\s+/g, "");
+
+        if (/利用ポイント|利用金額合計|楽天ペイご利用履歴|全\d+件/.test(fullText)) {
+          if (line.cy + line.h > headerBottomY) {
+            headerBottomY = line.cy + line.h;
+          }
+          return;
+        }
+
+        const leftWords = [];
+        const priceWords = [];
+        line.words.forEach((w) => {
+          const cleanToken = w.text.replace(/\s+/g, "");
+          if (w.xMin >= pageW * 0.60 && (/^[¥￥\\]$/.test(cleanToken) || /^[¥￥\\]?[\d,]+$/.test(cleanToken))) {
+            priceWords.push(w);
+          } else {
+            leftWords.push(w);
+          }
+        });
+
+        if (leftWords.length > 0) {
+          const leftText = leftWords
+            .map((w, idx) => {
+              if (idx === 0) return w.text;
+              const prev = leftWords[idx - 1];
+              const gap = w.xMin - prev.xMax;
+              return gap > w.h * 0.35 ? " " + w.text : w.text;
+            })
+            .join("")
+            .trim();
+          if (leftText) {
+            parsedLines.push({ kind: "left", y: line.cy, text: leftText });
+          }
+        }
+
+        if (priceWords.length > 0) {
+          const priceRaw = priceWords.map((w) => w.text).join("").replace(/\s+/g, "");
+          const digits = priceRaw.replace(/[^0-9]/g, "");
+          if (/^\d+$/.test(digits) && parseInt(digits, 10) > 0) {
+            parsedLines.push({ kind: "price", y: line.cy, amount: parseInt(digits, 10), raw: priceRaw });
+          }
+        }
+      });
+
+      const bodyLines = parsedLines.filter((l) => l.y > headerBottomY + 5).sort((a, b) => a.y - b.y);
+      const dateRegex = /(20\d{2})\s*[\/\-]\s*(\d{1,2})\s*[\/\-]\s*(\d{1,2})\s*[\(（]?[月火水木金土日]?[\)）]?/;
+      const dateMarkers = [];
+      bodyLines.forEach((l) => {
+        if (l.kind === "left") {
+          const m = l.text.match(dateRegex);
+          if (m) {
+            const formattedDate = `${m[1]}/${m[2].padStart(2, "0")}/${m[3].padStart(2, "0")}`;
+            dateMarkers.push({ y: l.y, date: formattedDate });
+          }
+        }
+      });
+
+      let avgCardHeight = pageW * 0.42;
+      if (dateMarkers.length >= 2) {
+        const gaps = [];
+        for (let k = 0; k < dateMarkers.length - 1; k++) {
+          gaps.push(dateMarkers[k + 1].y - dateMarkers[k].y);
+        }
+        gaps.sort((a, b) => a - b);
+        avgCardHeight = gaps[Math.floor(gaps.length / 2)];
+      }
+
+      const items = [];
+      for (let i = 0; i < dateMarkers.length; i++) {
+        const startY = dateMarkers[i].y;
+        const endY = i + 1 < dateMarkers.length ? dateMarkers[i + 1].y - 5 : startY + avgCardHeight * 0.85;
+
+        const blockLines = bodyLines.filter((l) => l.y > startY + 4 && l.y <= endY);
+        const storeParts = [];
+        let amount = 0;
+
+        blockLines.forEach((bl) => {
+          if (bl.kind === "price" && amount === 0) {
+            amount = bl.amount;
+          } else if (bl.kind === "left" && !dateRegex.test(bl.text)) {
+            const cleanedPart = bl.text.replace(/[¥￥]/g, "").trim();
+            if (cleanedPart) storeParts.push(cleanedPart);
+          }
+        });
+
+        const store = storeParts.join("").trim();
+        if (store && amount > 0) {
+          items.push({
+            date: dateMarkers[i].date,
+            time: "12:00",
+            store,
+            content: "支払い",
+            amount,
+            sourceImage: `画像#${imageIndex + 1}`
+          });
+        }
+      }
+
+      return items;
+    }
+
+    // =========================================================================
+    // 7. 一括クリア・重複検知・ソート・明細一覧（タブ2）
+    // =========================================================================
+    function clearAllTransactions() {
+      transactions = [];
+      generatedCsvFiles = [];
+      listFilterMode = "all";
+      document.getElementById("extractionResultNotice").classList.add("hidden");
+      document.getElementById("exportNotificationBanner").classList.add("hidden");
+      renderTransactionsList();
+    }
+
+    function clearImagesAndTransactions() {
+      if (selectedImages.length === 0 && transactions.length === 0) {
+        showStatusMessage("クリアする画像・明細データはありません。", "info");
+        return;
+      }
+      const ok = window.confirm(
+        `添付済みスクリーンショット（${selectedImages.length}枚）と、読み込んだ明細データ（${transactions.length}件）をすべて一括クリアしますか？\n（※登録済みの辞書・カテゴリ・APIキーはそのまま残ります）`
+      );
+      if (!ok) return;
+
+      selectedImages = [];
+      renderSelectedImages();
+      const fileInput = document.getElementById("imageInput");
+      if (fileInput) fileInput.value = "";
+      document.getElementById("ocrStatusBox").classList.add("hidden");
+
+      clearAllTransactions();
+      switchTab(1);
+      showStatusMessage("🗑️ 添付済み画像と明細データをすべて一括クリアしました。", "info");
+    }
+
+    function setListFilter(mode) {
+      listFilterMode = mode;
+      renderTransactionsList();
+    }
+
+    function setListSortField(field) {
+      if (listSortField === field) {
+        listSortDir = listSortDir === "asc" ? "desc" : "asc";
+      } else {
+        listSortField = field;
+        listSortDir = field === "image" || field === "date" ? "asc" : "desc";
+      }
+      renderTransactionsList();
+    }
+
+    function setListSortDir(dir) {
+      listSortDir = dir;
+      renderTransactionsList();
+    }
+
+    function compareTransactionEntries(a, b) {
+      const mul = listSortDir === "asc" ? 1 : -1;
+      if (listSortField === "date") {
+        const da = `${a.tx.date || ""} ${a.tx.time || "00:00"}`;
+        const db = `${b.tx.date || ""} ${b.tx.time || "00:00"}`;
+        if (da !== db) return da < db ? -1 * mul : 1 * mul;
+        return a.idx - b.idx;
+      }
+      if (listSortField === "amount") {
+        const diff = (Number(a.tx.amount) || 0) - (Number(b.tx.amount) || 0);
+        if (diff !== 0) return diff * mul;
+        return a.idx - b.idx;
+      }
+      return (a.idx - b.idx) * mul;
+    }
+
+    function updateSortButtonsUI() {
+      const activeFieldClass = "px-2.5 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold";
+      const idleFieldClass = "px-2.5 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] font-semibold";
+      const activeDirClass = "px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold";
+      const idleDirClass = "px-2.5 py-1 rounded-md text-[var(--muted-foreground)] font-semibold hover:text-[var(--foreground)]";
+
+      const fImg = document.getElementById("sortFieldImageBtn");
+      const fDate = document.getElementById("sortFieldDateBtn");
+      const fAmt = document.getElementById("sortFieldAmountBtn");
+      const dAsc = document.getElementById("sortDirAscBtn");
+      const dDesc = document.getElementById("sortDirDescBtn");
+
+      if (fImg) fImg.className = listSortField === "image" ? activeFieldClass : idleFieldClass;
+      if (fDate) fDate.className = listSortField === "date" ? activeFieldClass : idleFieldClass;
+      if (fAmt) fAmt.className = listSortField === "amount" ? activeFieldClass : idleFieldClass;
+      if (dAsc) dAsc.className = listSortDir === "asc" ? activeDirClass : idleDirClass;
+      if (dDesc) dDesc.className = listSortDir === "desc" ? activeDirClass : idleDirClass;
+    }
+
+    // 複数枚スクショ間の2段階重複判定
+    function detectDuplicatesAcrossImages(txList) {
+      const makeKey = (t) =>
+        `${String(t.date || "").trim()}|${String(t.store || "").replace(/\s+/g, "").toLowerCase()}|${Number(t.amount) || 0}`;
+
+      txList.forEach((t) => {
+        t.dupType = null;
+        t.included = true;
+      });
+
+      const groups = [];
+      txList.forEach((t, idx) => {
+        const imgLabel = t.sourceImage || "画像#1";
+        let g = groups.find((x) => x.label === imgLabel);
+        if (!g) {
+          g = { label: imgLabel, indices: [] };
+          groups.push(g);
+        }
+        g.indices.push(idx);
+      });
+
+      // 第1段階：つなぎ目重複（隣り合う画像の末尾と先頭の連続一致）→ 自動OFF
+      for (let gIdx = 0; gIdx < groups.length - 1; gIdx++) {
+        const prevIdxList = groups[gIdx].indices;
+        const nextIdxList = groups[gIdx + 1].indices;
+        const maxOverlap = Math.min(prevIdxList.length, nextIdxList.length, 8);
+
+        for (let len = maxOverlap; len >= 1; len--) {
+          let allMatch = true;
+          for (let k = 0; k < len; k++) {
+            const prevTx = txList[prevIdxList[prevIdxList.length - len + k]];
+            const nextTx = txList[nextIdxList[k]];
+            if (makeKey(prevTx) !== makeKey(nextTx)) {
+              allMatch = false;
+              break;
+            }
+          }
+          if (allMatch) {
+            for (let k = 0; k < len; k++) {
+              const dupTx = txList[nextIdxList[k]];
+              dupTx.dupType = "seam";
+              dupTx.included = false;
+            }
+            break;
+          }
+        }
+      }
+
+      // 第2段階：別画像間での同一明細 → 警告バッジ
+      const seenByKey = new Map();
+      txList.forEach((t) => {
+        if (!t.included) return;
+        const key = makeKey(t);
+        const imgLabel = t.sourceImage || "画像#1";
+        if (!seenByKey.has(key)) {
+          seenByKey.set(key, new Set([imgLabel]));
+        } else {
+          const imgSet = seenByKey.get(key);
+          if (Array.from(imgSet).some((lbl) => lbl !== imgLabel)) {
+            t.dupType = "possible";
+          }
+          imgSet.add(imgLabel);
+        }
+      });
+    }
+
+    function setTransactionsWithDictionary(rawItems, noticeMessage = "") {
+      document.getElementById("exportNotificationBanner").classList.add("hidden");
+      listFilterMode = "all";
+      const noticeBox = document.getElementById("extractionResultNotice");
+      const noticeText = document.getElementById("extractionResultText");
+      if (noticeMessage) {
+        noticeBox.classList.remove("hidden");
+        noticeText.textContent = noticeMessage;
+      } else {
+        noticeBox.classList.add("hidden");
+      }
+
+      transactions = rawItems.map((item, index) => {
+        const match = resolveCategoryFromDictionary(item.store, item.content || "支払い");
+        return {
+          id: `tx_${Date.now()}_${index}`,
+          date: item.date || "2025/08/28",
+          time: item.time || "12:00",
+          store: item.store || "",
+          content: item.content || "支払い",
+          amount: Number(item.amount) || 0,
+          category: item.category || match.category,
+          subCategory: item.subCategory !== undefined ? item.subCategory : (match.subCategory || ""),
+          matchSource: match.source,
+          sourceImage: item.sourceImage || "画像#1",
+          dupType: null,
+          included: true
+        };
+      });
+
+      detectDuplicatesAcrossImages(transactions);
+      renderTransactionsList();
+    }
+
+    function toggleTransactionIncluded(idx, isChecked) {
+      if (!transactions[idx]) return;
+      transactions[idx].included = isChecked;
+      renderTransactionsList();
+    }
+
+    function renderTransactionsList() {
+      const container = document.getElementById("transactionsListContainer");
+      const includedList = transactions.filter((t) => t.included !== false);
+      const excludedCount = transactions.length - includedList.length;
+      const seamCount = transactions.filter((t) => t.dupType === "seam").length;
+      const possibleCount = transactions.filter((t) => t.dupType === "possible").length;
+      const dupTotalCount = seamCount + possibleCount;
+
+      document.getElementById("itemCountBadge").textContent = includedList.length;
+
+      const totalAmount = includedList.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+      const fileCount = includedList.length === 0 ? 0 : Math.ceil(includedList.length / MAX_ITEMS_PER_CSV);
+
+      document.getElementById("summaryTotalCount").textContent =
+        excludedCount > 0 ? `${includedList.length}件 (除外${excludedCount})` : `${includedList.length}件`;
+      document.getElementById("summaryTotalAmount").textContent = `¥${totalAmount.toLocaleString()}`;
+      document.getElementById("summaryFileCount").textContent =
+        fileCount > 1 ? `${fileCount}個 (自動分割)` : `${fileCount}個`;
+
+      // 重複チェックバー制御
+      const dupBar = document.getElementById("duplicateAlertBar");
+      if (dupTotalCount > 0 || excludedCount > 0) {
+        dupBar.classList.remove("hidden");
+        document.getElementById("duplicateSummaryText").textContent =
+          `⚠️ 重複チェック：つなぎ目重複 ${seamCount}件（自動除外） / 重複の可能性あり ${possibleCount}件`;
+
+        const activeBtnClass = "px-2.5 py-1 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold";
+        const idleBtnClass = "px-2.5 py-1 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-semibold";
+        const btnAll = document.getElementById("filterAllBtn");
+        const btnDup = document.getElementById("filterDupBtn");
+        const btnInc = document.getElementById("filterIncludedBtn");
+        if (btnAll) {
+          btnAll.className = listFilterMode === "all" ? activeBtnClass : idleBtnClass;
+          btnAll.textContent = `すべて表示 (${transactions.length})`;
+        }
+        if (btnDup) {
+          btnDup.className = listFilterMode === "dup" ? activeBtnClass : idleBtnClass;
+          btnDup.textContent = `重複候補のみ (${dupTotalCount})`;
+        }
+        if (btnInc) {
+          btnInc.className = listFilterMode === "included" ? activeBtnClass : idleBtnClass;
+          btnInc.textContent = `出力対象のみ (${includedList.length})`;
+        }
+      } else {
+        dupBar.classList.add("hidden");
+      }
+
+      updateSortButtonsUI();
+
+      if (transactions.length === 0) {
+        container.innerHTML = `
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-8 text-center text-xs text-[var(--muted-foreground)] space-y-2">
+            <div class="font-bold text-sm text-[var(--foreground)]">現在、読み込まれている明細はありません（0件）</div>
+            <div>「① スクショ読込」タブからスクリーンショットを読み込んでください。</div>
+          </div>
+        `;
+        return;
+      }
+
+      const filteredWithIndex = transactions
+        .map((tx, idx) => ({ tx, idx }))
+        .filter(({ tx }) => {
+          if (listFilterMode === "dup") return tx.dupType === "seam" || tx.dupType === "possible";
+          if (listFilterMode === "included") return tx.included !== false;
+          return true;
+        })
+        .sort(compareTransactionEntries);
+
+      if (filteredWithIndex.length === 0) {
+        container.innerHTML = `
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-6 text-center text-xs text-[var(--muted-foreground)]">
+            この絞り込み条件に該当する明細はありません。
+          </div>
+        `;
+        return;
+      }
+
+      const majorNames = getMajorCategoryNames();
+
+      container.innerHTML = filteredWithIndex
+        .map(({ tx, idx }) => {
+          const isIncluded = tx.included !== false;
+          const badgeClass =
+            tx.matchSource === "辞書一致"
+              ? "bg-[var(--primary)]/15 text-[var(--primary)] border border-[var(--primary)]/30"
+              : tx.matchSource === "手動変更" || tx.matchSource === "連動変更"
+              ? "bg-[var(--secondary)] text-[var(--foreground)] font-bold"
+              : "bg-[var(--background)] text-[var(--muted-foreground)] border border-[var(--border)]";
+
+          let dupBadgeHtml = "";
+          let cardBorderClass = "border-[var(--border)]";
+          if (tx.dupType === "seam") {
+            dupBadgeHtml = isIncluded
+              ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 text-[10px] font-bold">🔗 つなぎ目重複（出力ONに変更済）</span>`
+              : `<span class="px-1.5 py-0.5 rounded bg-slate-500/20 text-[var(--muted-foreground)] border border-[var(--border)] text-[10px] font-bold">🔗 つなぎ目重複（自動除外中）</span>`;
+            cardBorderClass = isIncluded ? "border-amber-500/70" : "border-dashed border-[var(--border)]";
+          } else if (tx.dupType === "possible") {
+            dupBadgeHtml = isIncluded
+              ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/50 text-[10px] font-bold">⚠️ 重複の可能性あり</span>`
+              : `<span class="px-1.5 py-0.5 rounded bg-slate-500/20 text-[var(--muted-foreground)] border border-[var(--border)] text-[10px] font-bold">⚠️ 重複候補（除外中）</span>`;
+            cardBorderClass = isIncluded ? "border-2 border-amber-500/80" : "border-dashed border-[var(--border)]";
+          } else if (!isIncluded) {
+            dupBadgeHtml = `<span class="px-1.5 py-0.5 rounded bg-slate-500/20 text-[var(--muted-foreground)] text-[10px] font-bold">出力除外中</span>`;
+            cardBorderClass = "border-dashed border-[var(--border)]";
+          }
+
+          const majorOptions = majorNames
+            .map((cat) => `<option value="${escapeHtml(cat)}" ${cat === tx.category ? "selected" : ""}>${escapeHtml(cat)}</option>`)
+            .join("");
+
+          const subs = getSubCategoriesForMajor(tx.category);
+          const subOptions = [
+            `<option value="" ${!tx.subCategory ? "selected" : ""}>（中項目なし）</option>`,
+            ...subs.map((s) => `<option value="${escapeHtml(s)}" ${s === tx.subCategory ? "selected" : ""}>${escapeHtml(s)}</option>`)
+          ].join("");
+
+          // CSV先頭に付与されるタグのプレビュー
+          const effectiveTag = tx.subCategory ? tx.subCategory : tx.category;
+
+          return `
+            <div class="bg-[var(--card)] border ${cardBorderClass} rounded-xl p-3 space-y-2 transition-opacity ${isIncluded ? "" : "opacity-50"}">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div class="flex items-start sm:items-center gap-2.5 flex-1 min-w-0">
+                  <div class="flex flex-col items-center gap-1 shrink-0 pt-0.5">
+                    <input
+                      type="checkbox"
+                      ${isIncluded ? "checked" : ""}
+                      onchange="toggleTransactionIncluded(${idx}, this.checked)"
+                      title="CSV出力に含める / 除外する"
+                      class="accent-[var(--primary)] w-4 h-4 cursor-pointer"
+                    />
+                    <span class="text-[10px] font-mono text-[var(--muted-foreground)]">#${idx + 1}</span>
+                  </div>
+                  <div class="flex-1 min-w-0 space-y-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] text-[10px] font-mono font-semibold">
+                        ${escapeHtml(tx.sourceImage || "画像#1")}
+                      </span>
+                      <input
+                        type="text"
+                        value="${escapeHtml(tx.date)}"
+                        onchange="updateTransactionField(${idx}, 'date', this.value)"
+                        class="w-24 px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-xs font-mono"
+                      />
+                      <span class="px-1.5 py-0.5 rounded text-[10px] ${badgeClass}">${escapeHtml(tx.matchSource)}</span>
+                      <span class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[10px] text-[var(--muted-foreground)]" title="CSV出力時に先頭へ付与されるタグ">
+                        CSVタグ: 【${escapeHtml(effectiveTag)}】
+                      </span>
+                      ${dupBadgeHtml}
+                    </div>
+                    <input
+                      type="text"
+                      value="${escapeHtml(tx.store)}"
+                      onchange="updateTransactionField(${idx}, 'store', this.value)"
+                      class="w-full px-2 py-1 rounded bg-[var(--background)] border border-[var(--border)] text-xs sm:text-sm font-bold ${isIncluded ? "" : "line-through"}"
+                    />
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--border)]">
+                  <div class="flex items-center gap-1">
+                    <span class="text-xs text-[var(--muted-foreground)]">¥</span>
+                    <input
+                      type="number"
+                      value="${tx.amount}"
+                      onchange="updateTransactionField(${idx}, 'amount', Number(this.value))"
+                      class="w-20 px-2 py-1 rounded bg-[var(--background)] border border-[var(--border)] text-xs sm:text-sm font-mono font-bold text-right ${isIncluded ? "" : "line-through"}"
+                    />
+                  </div>
+
+                  <!-- 大項目プルダウン -->
+                  <select
+                    onchange="handleMajorCategoryChange(${idx}, this.value)"
+                    title="大項目"
+                    class="px-2 py-1.5 rounded-lg bg-[var(--background)] border-2 border-[var(--primary)]/60 text-xs font-bold cursor-pointer"
+                  >
+                    ${majorOptions}
+                  </select>
+
+                  <!-- 中項目プルダウン（大項目に連動） -->
+                  <select
+                    onchange="handleSubCategoryChange(${idx}, this.value)"
+                    title="中項目（設定時は中項目名がCSV先頭に付与されます）"
+                    class="px-2 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-xs font-semibold cursor-pointer"
+                  >
+                    ${subOptions}
+                  </select>
+
+                  <button
+                    type="button"
+                    onclick="deleteTransactionRow(${idx})"
+                    title="この明細を削除"
+                    class="p-1.5 rounded-lg text-[var(--muted-foreground)] hover:text-[var(--error)]"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function updateTransactionField(idx, field, value) {
+      if (!transactions[idx]) return;
+      transactions[idx][field] = value;
+      renderTransactionsList();
+    }
+
+    function handleMajorCategoryChange(idx, newMajor) {
+      if (!transactions[idx]) return;
+      const targetStore = transactions[idx].store;
+      const validSubs = getSubCategoriesForMajor(newMajor);
+      const nextSub = validSubs.includes(transactions[idx].subCategory) ? transactions[idx].subCategory : "";
+
+      transactions[idx].category = newMajor;
+      transactions[idx].subCategory = nextSub;
+      transactions[idx].matchSource = "手動変更";
+
+      if (document.getElementById("syncSameStoreCheckbox").checked && targetStore) {
+        transactions.forEach((t, i) => {
+          if (i !== idx && t.store === targetStore) {
+            t.category = newMajor;
+            t.subCategory = nextSub;
+            t.matchSource = "連動変更";
+          }
+        });
+      }
+      renderTransactionsList();
+    }
+
+    function handleSubCategoryChange(idx, newSub) {
+      if (!transactions[idx]) return;
+      const targetStore = transactions[idx].store;
+      const currentMajor = transactions[idx].category;
+
+      transactions[idx].subCategory = newSub;
+      transactions[idx].matchSource = "手動変更";
+
+      if (document.getElementById("syncSameStoreCheckbox").checked && targetStore) {
+        transactions.forEach((t, i) => {
+          if (i !== idx && t.store === targetStore) {
+            t.category = currentMajor;
+            t.subCategory = newSub;
+            t.matchSource = "連動変更";
+          }
+        });
+      }
+      renderTransactionsList();
+    }
+
+    function deleteTransactionRow(idx) {
+      transactions.splice(idx, 1);
+      renderTransactionsList();
+    }
+
+    function addEmptyRow() {
+      const today = new Date().toISOString().slice(0, 10).replace(/-/g, "/");
+      transactions.unshift({
+        id: `tx_${Date.now()}`,
+        date: today,
+        time: "12:00",
+        store: "新規店舗",
+        content: "支払い",
+        amount: 0,
+        category: getMajorCategoryNames()[1] || "食費",
+        subCategory: "",
+        matchSource: "手動追加",
+        sourceImage: "手動追加",
+        dupType: null,
+        included: true
+      });
+      renderTransactionsList();
+    }
+
+    // =========================================================================
+    // 8. 承認＆PayPay互換CSV作成（中項目優先タグ付与・100件自動分割）
+    // =========================================================================
+    function approveAndGenerateCSV() {
+      const exportTargets = transactions
+        .map((tx, idx) => ({ tx, idx }))
+        .filter(({ tx }) => tx.included !== false)
+        .sort(compareTransactionEntries)
+        .map(({ tx }) => tx);
+
+      if (exportTargets.length === 0) {
+        return;
+      }
+
+      const autoLearn = document.getElementById("autoLearnDictCheckbox").checked;
+      if (autoLearn) {
+        exportTargets.forEach((tx) => {
+          const store = (tx.store || "").trim();
+          if (!store) return;
+          const existing = dictionary.find((d) => d.keyword === store);
+          if (existing) {
+            existing.category = tx.category;
+            existing.subCategory = tx.subCategory || "";
+          } else {
+            dictionary.unshift({
+              keyword: store,
+              category: tx.category,
+              subCategory: tx.subCategory || ""
+            });
+          }
+        });
+        saveState();
+        renderDictionarySettings();
+      }
+
+      const prefixCategory = document.getElementById("prefixCategoryToStoreCheckbox").checked;
+      const header = "取引日,出金金額（円）,入金金額（円）,海外出金金額,通貨,変換レート（円）,利用国,取引内容,取引先,取引方法,支払い区分,利用者,取引番号";
+
+      const totalCount = exportTargets.length;
+      const totalFiles = Math.ceil(totalCount / MAX_ITEMS_PER_CSV);
+      generatedCsvFiles = [];
+
+      for (let part = 0; part < totalFiles; part++) {
+        const startIdx = part * MAX_ITEMS_PER_CSV;
+        const endIdx = Math.min(startIdx + MAX_ITEMS_PER_CSV, totalCount);
+        const chunk = exportTargets.slice(startIdx, endIdx);
+
+        const rows = chunk.map((tx, i) => {
+          const globalIndex = startIdx + i + 1;
+          const dateTimeStr = `${tx.date} ${tx.time || "12:00"}`;
+          // 中項目が設定されているときは中項目名、未設定のときは大項目名を先頭に付与
+          const tag = tx.subCategory ? tx.subCategory : tx.category;
+          const storeLabel = prefixCategory ? `【${tag}】${tx.store}` : tx.store;
+          const safeStore = `"${String(storeLabel).replace(/"/g, '""')}"`;
+          const dateCompact = tx.date.replace(/\D/g, "");
+          const txNumber = `RP${dateCompact}${String(globalIndex).padStart(4, "0")}`;
+
+          return [
+            dateTimeStr,
+            tx.amount,
+            "-",
+            "-",
+            "-",
+            "-",
+            "-",
+            tx.content || "支払い",
+            safeStore,
+            "PayPay残高",
+            "-",
+            "-",
+            txNumber
+          ].join(",");
+        });
+
+        const csvContent = "\uFEFF" + [header, ...rows].join("\r\n");
+        const baseDate = (exportTargets[0]?.date || "202508").replace(/\//g, "").slice(0, 6);
+        const filename =
+          totalFiles > 1
+            ? `rakuten_pay_mf_${baseDate}_part${part + 1}_of_${totalFiles}.csv`
+            : `rakuten_pay_mf_${baseDate}.csv`;
+
+        generatedCsvFiles.push({
+          filename,
+          content: csvContent,
+          count: chunk.length,
+          startIdx: startIdx + 1,
+          endIdx
+        });
+      }
+
+      renderExportNotification(totalCount, totalFiles);
+    }
+
+    function renderExportNotification(totalCount, totalFiles) {
+      const banner = document.getElementById("exportNotificationBanner");
+      const msgBox = document.getElementById("exportNotificationMessage");
+      const listBox = document.getElementById("exportDownloadList");
+
+      banner.classList.remove("hidden");
+
+      if (totalFiles > 1) {
+        msgBox.innerHTML = `
+          <div class="text-[var(--primary)] flex items-center gap-1.5">
+            <span>⚠️ 明細が100件を超えたため（全${totalCount}件）、マネーフォワード MEの上限（1回100件）に合わせて <u>${totalFiles}個のCSVファイルに自動分割</u> して作成しました！</span>
+          </div>
+          <p class="text-xs font-normal text-[var(--muted-foreground)] mt-1">
+            下のPart 1から順番にマネーフォワード MEへ共有（またはダウンロード）して取り込んでください。
+          </p>
+        `;
+      } else {
+        msgBox.innerHTML = `
+          <div class="text-[var(--primary)]">
+            ✅ 承認完了！マネーフォワード ME取り込み用CSV（全${totalCount}件 / 1ファイル）を作成しました。
+          </div>
+        `;
+      }
+
+      listBox.innerHTML = generatedCsvFiles
+        .map(
+          (file, idx) => `
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+            <div class="text-xs">
+              <div class="font-bold font-mono">${escapeHtml(file.filename)}</div>
+              <div class="text-[var(--muted-foreground)]">
+                ${totalFiles > 1 ? `Part ${idx + 1} / ${totalFiles}：` : ""}${file.startIdx}件目〜${file.endIdx}件目（計${file.count}件）
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                onclick="shareCsvFile(${idx})"
+                class="flex-1 sm:flex-initial px-3 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-bold shadow-sm"
+              >
+                📲 スマホで共有 (MFで開く)
+              </button>
+              <button
+                type="button"
+                onclick="downloadCsvFile(${idx})"
+                class="px-3 py-2 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] text-xs font-semibold"
+              >
+                ⬇ CSV保存
+              </button>
+            </div>
+          </div>
+        `
+        )
+        .join("");
+
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function downloadCsvFile(fileIdx) {
+      const file = generatedCsvFiles[fileIdx];
+      if (!file) return;
+      const blob = new Blob([file.content], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    async function shareCsvFile(fileIdx) {
+      const file = generatedCsvFiles[fileIdx];
+      if (!file) return;
+      const blob = new Blob([file.content], { type: "text/csv;charset=utf-8;" });
+      const shareFile = new File([blob], file.filename, { type: "text/csv" });
+
+      if (navigator.canShare && navigator.canShare({ files: [shareFile] })) {
+        try {
+          await navigator.share({
+            title: file.filename,
+            text: "マネーフォワード MEへ取り込むCSVファイル",
+            files: [shareFile]
+          });
+          return;
+        } catch (err) {
+          if (err.name === "AbortError") return;
+        }
+      }
+      downloadCsvFile(fileIdx);
+    }
+
+    // =========================================================================
+    // 9. 辞書管理（大項目＋中項目連動）＆ カテゴリツリー管理（アコーディオンUI）
+    // =========================================================================
+    function updateNewDictSubOptions() {
+      const majorVal = document.getElementById("newDictMajorCategory").value;
+      const subSelect = document.getElementById("newDictSubCategory");
+      const subs = getSubCategoriesForMajor(majorVal);
+      subSelect.innerHTML = [
+        `<option value="">（中項目なし）</option>`,
+        ...subs.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`)
+      ].join("");
+    }
+
+    function renderDictionarySettings() {
+      saveState();
+      const majorNames = getMajorCategoryNames();
+      const majorSelect = document.getElementById("newDictMajorCategory");
+      const prevMajor = majorSelect.value || "食費";
+      majorSelect.innerHTML = majorNames
+        .map((c) => `<option value="${escapeHtml(c)}" ${c === prevMajor ? "selected" : ""}>${escapeHtml(c)}</option>`)
+        .join("");
+      updateNewDictSubOptions();
+
+      const listContainer = document.getElementById("dictionaryListContainer");
+      if (dictionary.length === 0) {
+        listContainer.innerHTML = `<div class="p-4 text-center text-xs text-[var(--muted-foreground)]">辞書データがありません</div>`;
+        return;
+      }
+
+      listContainer.innerHTML = dictionary
+        .map((entry, idx) => {
+          const subs = getSubCategoriesForMajor(entry.category);
+          return `
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 text-xs">
+              <div class="font-semibold truncate flex-1">${escapeHtml(entry.keyword)}</div>
+              <div class="flex items-center gap-1.5">
+                <select
+                  onchange="updateDictionaryMajor(${idx}, this.value)"
+                  class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] text-xs font-semibold"
+                >
+                  ${majorNames
+                    .map((c) => `<option value="${escapeHtml(c)}" ${c === entry.category ? "selected" : ""}>${escapeHtml(c)}</option>`)
+                    .join("")}
+                </select>
+                <select
+                  onchange="updateDictionarySub(${idx}, this.value)"
+                  class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] text-xs"
+                >
+                  <option value="" ${!entry.subCategory ? "selected" : ""}>（中項目なし）</option>
+                  ${subs
+                    .map((s) => `<option value="${escapeHtml(s)}" ${s === entry.subCategory ? "selected" : ""}>${escapeHtml(s)}</option>`)
+                    .join("")}
+                </select>
+                <button type="button" onclick="deleteDictionaryEntry(${idx})" class="text-[var(--muted-foreground)] hover:text-[var(--error)] px-1">✕</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function addDictionaryEntryFromForm() {
+      const kwInput = document.getElementById("newDictKeyword");
+      const majorVal = document.getElementById("newDictMajorCategory").value;
+      const subVal = document.getElementById("newDictSubCategory").value;
+      const keyword = kwInput.value.trim();
+
+      if (!keyword) return;
+      const existing = dictionary.find((d) => d.keyword === keyword);
+      if (existing) {
+        existing.category = majorVal;
+        existing.subCategory = subVal;
+      } else {
+        dictionary.unshift({ keyword, category: majorVal, subCategory: subVal });
+      }
+      kwInput.value = "";
+      renderDictionarySettings();
+    }
+
+    function updateDictionaryMajor(idx, newMajor) {
+      if (!dictionary[idx]) return;
+      dictionary[idx].category = newMajor;
+      const subs = getSubCategoriesForMajor(newMajor);
+      if (!subs.includes(dictionary[idx].subCategory)) {
+        dictionary[idx].subCategory = "";
+      }
+      renderDictionarySettings();
+    }
+
+    function updateDictionarySub(idx, newSub) {
+      if (!dictionary[idx]) return;
+      dictionary[idx].subCategory = newSub;
+      saveState();
+    }
+
+    function deleteDictionaryEntry(idx) {
+      dictionary.splice(idx, 1);
+      renderDictionarySettings();
+    }
+
+    function resetDictionaryToDefault() {
+      if (!window.confirm("辞書データを初期状態に戻しますか？")) return;
+      dictionary = DEFAULT_DICTIONARY.map((d) => ({ ...d }));
+      renderDictionarySettings();
+    }
+
+    function exportDictionaryJson() {
+      const data = JSON.stringify({ categoryTree, dictionary }, null, 2);
+      const blob = new Blob([data], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "rakuten_pay_dictionary_backup.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function importDictionaryJson(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (Array.isArray(parsed.categoryTree)) {
+            categoryTree = parsed.categoryTree;
+          } else if (Array.isArray(parsed.categories)) {
+            categoryTree = parsed.categories.map((name) => {
+              const def = DEFAULT_CATEGORY_TREE.find((d) => d.name === name);
+              return { name, subs: def ? [...def.subs] : [] };
+            });
+          }
+          if (Array.isArray(parsed.dictionary)) {
+            dictionary = parsed.dictionary.map((d) => ({
+              keyword: String(d.keyword || ""),
+              category: String(d.category || "食費"),
+              subCategory: String(d.subCategory || "")
+            }));
+          }
+          renderCategorySettings();
+          renderDictionarySettings();
+          renderTransactionsList();
+        } catch (err) {
+          showStatusMessage("JSONファイルの形式が正しくありません。", "error");
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    // アコーディオン型カテゴリツリーUIの描画
+    function renderCategorySettings() {
+      saveState();
+      const container = document.getElementById("categoryTreeContainer");
+
+      container.innerHTML = categoryTree
+        .map((major, mIdx) => {
+          const isOpen = expandedMajorSet.has(major.name);
+          const subChips =
+            major.subs.length > 0
+              ? major.subs
+                  .map(
+                    (sub, sIdx) => `
+                    <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] text-xs font-medium">
+                      ${escapeHtml(sub)}
+                      <button type="button" onclick="removeSubCategory(${mIdx}, ${sIdx})" title="中項目を削除" class="text-[var(--muted-foreground)] hover:text-[var(--error)] font-bold">×</button>
+                    </span>
+                  `
+                  )
+                  .join("")
+              : `<span class="text-xs text-[var(--muted-foreground)]">中項目はまだ登録されていません</span>`;
+
+          return `
+            <div class="border border-[var(--border)] rounded-xl overflow-hidden bg-[var(--background)]">
+              <div class="flex items-center justify-between gap-2 px-3 py-2.5 bg-[var(--card)]">
+                <button type="button" onclick="toggleMajorAccordion('${escapeHtml(major.name)}')" class="flex items-center gap-2 flex-1 text-left">
+                  <span class="text-xs text-[var(--muted-foreground)] font-mono">${isOpen ? "▼" : "▶"}</span>
+                  <span class="text-xs sm:text-sm font-bold">${escapeHtml(major.name)}</span>
+                  <span class="px-1.5 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] text-[10px] font-medium">中項目: ${major.subs.length}件</span>
+                </button>
+                <div class="flex items-center gap-1 text-xs shrink-0">
+                  <button type="button" onclick="renameMajorCategory(${mIdx})" title="大項目名を変更" class="px-2 py-1 rounded hover:bg-[var(--secondary)] text-[var(--muted-foreground)]">✏️ 名前変更</button>
+                  <button type="button" onclick="removeMajorCategory(${mIdx})" title="大項目を削除" class="px-2 py-1 rounded hover:bg-[var(--error)]/10 text-[var(--muted-foreground)] hover:text-[var(--error)]">🗑️</button>
+                </div>
+              </div>
+              ${
+                isOpen
+                  ? `
+                  <div class="p-3 border-t border-[var(--border)] space-y-2.5">
+                    <div class="flex flex-wrap gap-1.5">${subChips}</div>
+                    <div class="flex gap-2">
+                      <input id="newSubInput_${mIdx}" type="text" placeholder="「${escapeHtml(major.name)}」に中項目を追加..." class="flex-1 px-3 py-1.5 rounded-lg bg-[var(--card)] border border-[var(--border)] text-xs" onkeydown="if(event.key==='Enter'){addSubCategory(${mIdx});}" />
+                      <button type="button" onclick="addSubCategory(${mIdx})" class="px-3 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] font-semibold text-xs shrink-0">＋ 中項目を追加</button>
+                    </div>
+                  </div>
+                `
+                  : ""
+              }
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function toggleMajorAccordion(majorName) {
+      if (expandedMajorSet.has(majorName)) {
+        expandedMajorSet.delete(majorName);
+      } else {
+        expandedMajorSet.add(majorName);
+      }
+      renderCategorySettings();
+    }
+
+    function addMajorCategory() {
+      const input = document.getElementById("newMajorCategoryInput");
+      const val = input.value.trim();
+      if (!val || categoryTree.some((c) => c.name === val)) return;
+      categoryTree.push({ name: val, subs: [] });
+      expandedMajorSet.add(val);
+      input.value = "";
+      renderCategorySettings();
+      renderDictionarySettings();
+      renderTransactionsList();
+    }
+
+    function renameMajorCategory(mIdx) {
+      const target = categoryTree[mIdx];
+      if (!target) return;
+      const newName = window.prompt("新しい大項目名を入力してください：", target.name);
+      if (!newName) return;
+      const trimmed = newName.trim();
+      if (!trimmed || trimmed === target.name) return;
+      if (categoryTree.some((c) => c.name === trimmed)) {
+        window.alert("同じ名前の大項目がすでに存在します。");
+        return;
+      }
+
+      const oldName = target.name;
+      target.name = trimmed;
+      if (expandedMajorSet.has(oldName)) {
+        expandedMajorSet.delete(oldName);
+        expandedMajorSet.add(trimmed);
+      }
+      // 辞書・明細内の参照も連動して更新
+      dictionary.forEach((d) => {
+        if (d.category === oldName) d.category = trimmed;
+      });
+      transactions.forEach((t) => {
+        if (t.category === oldName) t.category = trimmed;
+      });
+      renderCategorySettings();
+      renderDictionarySettings();
+      renderTransactionsList();
+    }
+
+    function removeMajorCategory(mIdx) {
+      if (categoryTree.length <= 1) return;
+      const target = categoryTree[mIdx];
+      if (!window.confirm(`大項目「${target.name}」と配下の中項目を削除しますか？`)) return;
+      categoryTree.splice(mIdx, 1);
+      expandedMajorSet.delete(target.name);
+      renderCategorySettings();
+      renderDictionarySettings();
+      renderTransactionsList();
+    }
+
+    function addSubCategory(mIdx) {
+      const target = categoryTree[mIdx];
+      if (!target) return;
+      const input = document.getElementById(`newSubInput_${mIdx}`);
+      const val = input ? input.value.trim() : "";
+      if (!val || target.subs.includes(val)) return;
+      target.subs.push(val);
+      renderCategorySettings();
+      renderDictionarySettings();
+      renderTransactionsList();
+    }
+
+    function removeSubCategory(mIdx, sIdx) {
+      const target = categoryTree[mIdx];
+      if (!target) return;
+      const removedSub = target.subs[sIdx];
+      target.subs.splice(sIdx, 1);
+      dictionary.forEach((d) => {
+        if (d.category === target.name && d.subCategory === removedSub) d.subCategory = "";
+      });
+      transactions.forEach((t) => {
+        if (t.category === target.name && t.subCategory === removedSub) t.subCategory = "";
+      });
+      renderCategorySettings();
+      renderDictionarySettings();
+      renderTransactionsList();
+    }
+
+    function resetCategoriesToDefault() {
+      if (!window.confirm("大項目・中項目をマネーフォワード ME準拠の初期セットに戻しますか？")) return;
+      categoryTree = cloneDefaultCategoryTree();
+      expandedMajorSet = new Set(["食費"]);
+      renderCategorySettings();
+      renderDictionarySettings();
+      renderTransactionsList();
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    initApp();
+  </script>
+</body>
+</html>

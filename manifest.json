@@ -1,0 +1,9 @@
+{
+  "name": "楽天ペイ → マネーフォワード ME 明細変換",
+  "short_name": "楽天ペイ変換",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#bf0000",
+  "description": "楽天ペイの利用履歴スクリーンショットからPayPay互換CSVを作成してマネーフォワード MEに取り込むアプリ"
+}
