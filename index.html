@@ -1242,26 +1242,122 @@
 
       if (words.length === 0) return [];
 
-      words.sort((a, b) => a.cy - b.cy);
-      const rawLines = [];
-      words.forEach((w) => {
-        let matched = null;
-        for (const line of rawLines) {
-          if (Math.abs(w.cy - line.cy) <= Math.max(line.h * 0.6, w.h * 0.6, 8)) {
-            matched = line;
+      // 2つの矩形の縦方向の重なり率（小さい方の高さに対する割合）を計算
+      const verticalOverlapRatio = (yMinA, yMaxA, yMinB, yMaxB) => {
+        const overlap = Math.min(yMaxA, yMaxB) - Math.max(yMinA, yMinB);
+        if (overlap <= 0) return 0;
+        const minH = Math.max(Math.min(yMaxA - yMinA, yMaxB - yMinB), 1);
+        return overlap / minH;
+      };
+
+      // ① 金額トークンを先に厳密抽出する（店舗名中の数字「4丁目」等の誤混入＆2行店舗名の行結合を防止）
+      const usedForPrice = new Set();
+      const parsedLines = [];
+
+      // ¥/￥マークを起点に、同一行で直右に続く数字・カンマだけを金額として結合
+      const yenAnchors = words
+        .map((w, idx) => ({ w, idx, clean: w.text.replace(/\s+/g, "") }))
+        .filter(({ w, clean }) => w.xMin >= pageW * 0.62 && /^[¥￥\\][\d,]*$/.test(clean))
+        .sort((a, b) => a.w.cy - b.w.cy || a.w.xMin - b.w.xMin);
+
+      yenAnchors.forEach(({ w: yw, idx: yIdx, clean: yClean }) => {
+        if (usedForPrice.has(yIdx)) return;
+        const group = [{ w: yw, idx: yIdx, clean: yClean }];
+        usedForPrice.add(yIdx);
+
+        // 同一行かつ直右にある数字・カンマトークンを左から順に連結
+        let rightEdge = yw.xMax;
+        const rightNumericCandidates = words
+          .map((w, idx) => ({ w, idx, clean: w.text.replace(/\s+/g, "") }))
+          .filter(
+            ({ w, idx, clean }) =>
+              !usedForPrice.has(idx) &&
+              /^[\d,]+$/.test(clean) &&
+              w.xMin >= yw.xMin - 4 &&
+              verticalOverlapRatio(yw.yMin, yw.yMax, w.yMin, w.yMax) >= 0.4
+          )
+          .sort((a, b) => a.w.xMin - b.w.xMin);
+
+        for (const cand of rightNumericCandidates) {
+          if (cand.w.xMin <= rightEdge + Math.max(yw.h * 1.5, 24)) {
+            group.push(cand);
+            usedForPrice.add(cand.idx);
+            rightEdge = Math.max(rightEdge, cand.w.xMax);
+          } else {
             break;
           }
         }
-        if (matched) {
-          matched.words.push(w);
-          matched.cy = (matched.cy * (matched.words.length - 1) + w.cy) / matched.words.length;
-          matched.h = Math.max(matched.h, w.h);
-        } else {
-          rawLines.push({ cy: w.cy, h: w.h, words: [w] });
+
+        const priceRaw = group.map((g) => g.clean).join("");
+        const digits = priceRaw.replace(/[^0-9]/g, "");
+        if (/^\d+$/.test(digits) && parseInt(digits, 10) > 0) {
+          const avgCy = group.reduce((sum, g) => sum + g.w.cy, 0) / group.length;
+          parsedLines.push({ kind: "price", y: avgCy, amount: parseInt(digits, 10), raw: priceRaw });
         }
       });
 
-      const parsedLines = [];
+      // フォールバック：OCRが¥記号を見落とした場合のみ、右端揃え＆右側に非数字が無い数字を候補として記録
+      words.forEach((w, idx) => {
+        if (usedForPrice.has(idx)) return;
+        const clean = w.text.replace(/\s+/g, "");
+        if (!/^\d[\d,]*$/.test(clean)) return;
+        if (w.xMin < pageW * 0.68 || w.xMax < pageW * 0.80) return;
+
+        // 同一行の右側に店舗名などの文字（例：「丁目」）が続く場合は金額ではない
+        const hasTextToRight = words.some(
+          (other, oIdx) =>
+            oIdx !== idx &&
+            !usedForPrice.has(oIdx) &&
+            other.xMin >= w.xMax - 4 &&
+            verticalOverlapRatio(w.yMin, w.yMax, other.yMin, other.yMax) >= 0.4
+        );
+        if (hasTextToRight) return;
+
+        const digits = clean.replace(/[^0-9]/g, "");
+        if (/^\d+$/.test(digits) && parseInt(digits, 10) > 0) {
+          usedForPrice.add(idx);
+          parsedLines.push({ kind: "priceFallback", y: w.cy, amount: parseInt(digits, 10), raw: clean });
+        }
+      });
+
+      // ② 金額以外の単語（日付・店舗名など）を縦方向の重なり率で正確に1行ずつグルーピング
+      const leftOnlyWords = words.filter((_, idx) => !usedForPrice.has(idx));
+      leftOnlyWords.sort((a, b) => a.cy - b.cy || a.xMin - b.xMin);
+
+      const rawLines = [];
+      leftOnlyWords.forEach((w) => {
+        let matched = null;
+        let bestOverlap = 0;
+        for (const line of rawLines) {
+          const vOverlap = verticalOverlapRatio(line.yMin, line.yMax, w.yMin, w.yMax);
+          if (vOverlap < 0.45) continue;
+
+          // 同じ行の既存単語と横方向（X座標）が大きく重なる場合は別行（折り返し2行目など）と判定
+          const hasHorizCollision = line.words.some((lw) => {
+            const hOverlap = Math.min(lw.xMax, w.xMax) - Math.max(lw.xMin, w.xMin);
+            const minW = Math.max(Math.min(lw.xMax - lw.xMin, w.xMax - w.xMin), 1);
+            return hOverlap > minW * 0.4;
+          });
+          if (hasHorizCollision) continue;
+
+          if (vOverlap > bestOverlap) {
+            bestOverlap = vOverlap;
+            matched = line;
+          }
+        }
+
+        if (matched) {
+          const n = matched.words.length;
+          matched.words.push(w);
+          matched.cy = (matched.cy * n + w.cy) / (n + 1);
+          matched.yMin = (matched.yMin * n + w.yMin) / (n + 1);
+          matched.yMax = (matched.yMax * n + w.yMax) / (n + 1);
+          matched.h = Math.max(matched.yMax - matched.yMin, 1);
+        } else {
+          rawLines.push({ cy: w.cy, yMin: w.yMin, yMax: w.yMax, h: w.h, words: [w] });
+        }
+      });
+
       let headerBottomY = 0;
 
       rawLines.forEach((line) => {
@@ -1275,38 +1371,17 @@
           return;
         }
 
-        const leftWords = [];
-        const priceWords = [];
-        line.words.forEach((w) => {
-          const cleanToken = w.text.replace(/\s+/g, "");
-          if (w.xMin >= pageW * 0.60 && (/^[¥￥\\]$/.test(cleanToken) || /^[¥￥\\]?[\d,]+$/.test(cleanToken))) {
-            priceWords.push(w);
-          } else {
-            leftWords.push(w);
-          }
-        });
-
-        if (leftWords.length > 0) {
-          const leftText = leftWords
-            .map((w, idx) => {
-              if (idx === 0) return w.text;
-              const prev = leftWords[idx - 1];
-              const gap = w.xMin - prev.xMax;
-              return gap > w.h * 0.35 ? " " + w.text : w.text;
-            })
-            .join("")
-            .trim();
-          if (leftText) {
-            parsedLines.push({ kind: "left", y: line.cy, text: leftText });
-          }
-        }
-
-        if (priceWords.length > 0) {
-          const priceRaw = priceWords.map((w) => w.text).join("").replace(/\s+/g, "");
-          const digits = priceRaw.replace(/[^0-9]/g, "");
-          if (/^\d+$/.test(digits) && parseInt(digits, 10) > 0) {
-            parsedLines.push({ kind: "price", y: line.cy, amount: parseInt(digits, 10), raw: priceRaw });
-          }
+        const leftText = line.words
+          .map((w, idx) => {
+            if (idx === 0) return w.text;
+            const prev = line.words[idx - 1];
+            const gap = w.xMin - prev.xMax;
+            return gap > w.h * 0.35 ? " " + w.text : w.text;
+          })
+          .join("")
+          .trim();
+        if (leftText) {
+          parsedLines.push({ kind: "left", y: line.cy, text: leftText });
         }
       });
 
@@ -1341,15 +1416,21 @@
         const blockLines = bodyLines.filter((l) => l.y > startY + 4 && l.y <= endY);
         const storeParts = [];
         let amount = 0;
+        let fallbackAmount = 0;
 
         blockLines.forEach((bl) => {
           if (bl.kind === "price" && amount === 0) {
             amount = bl.amount;
+          } else if (bl.kind === "priceFallback" && fallbackAmount === 0) {
+            fallbackAmount = bl.amount;
           } else if (bl.kind === "left" && !dateRegex.test(bl.text)) {
             const cleanedPart = bl.text.replace(/[¥￥]/g, "").trim();
             if (cleanedPart) storeParts.push(cleanedPart);
           }
         });
+        if (amount === 0 && fallbackAmount > 0) {
+          amount = fallbackAmount;
+        }
 
         const store = storeParts.join("").trim();
         if (store && amount > 0) {
