@@ -220,6 +220,9 @@
         </div>
       </div>
 
+      <!-- ヘッダー件数照合バー（黒帯ヘッダーの「全N件」が検出されたときに自動表示） -->
+      <div id="headerCountAlertBar" class="hidden rounded-xl p-3 text-xs space-y-1"></div>
+
       <!-- 重複チェック通知・絞り込みフィルタバー（重複候補があるとき自動表示） -->
       <div id="duplicateAlertBar" class="hidden bg-[var(--card)] border-2 border-amber-500/70 rounded-xl p-3 space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -529,6 +532,7 @@
     let ocrEngineMode = "vision"; // "vision" | "local"
     let selectedImages = [];
     let transactions = [];
+    let headerExpectedCounts = {}; // { "2026/03": 99 } 黒帯ヘッダーから取得した月ごとの全件数
     let generatedCsvFiles = [];
     let listFilterMode = "all"; // "all" | "dup" | "included"
     let listSortField = "date"; // "image" | "date" | "amount"
@@ -1261,6 +1265,7 @@
           }
 
           const allExtracted = [];
+          const detectedHeaderCounts = {};
           const BATCH_SIZE = 4;
           const totalBatches = Math.ceil(selectedImages.length / BATCH_SIZE);
 
@@ -1305,7 +1310,11 @@
               if (resp.error) {
                 throw new Error(`画像#${imgIndex + 1} Visionエラー: ${resp.error.message}`);
               }
-              const items = parseGoogleVisionResponse(resp, imgIndex);
+              const meta = {};
+              const items = parseGoogleVisionResponse(resp, imgIndex, meta);
+              if (meta.headerInfo && meta.headerInfo.totalCount > 0) {
+                detectedHeaderCounts[meta.headerInfo.ym] = meta.headerInfo.totalCount;
+              }
               allExtracted.push(...items);
             });
           }
@@ -1314,6 +1323,7 @@
             throw new Error("選択された画像から楽天ペイの利用明細を検出できませんでした。");
           }
 
+          headerExpectedCounts = detectedHeaderCounts;
           setTransactionsWithDictionary(
             allExtracted,
             `✅ Google Cloud Vision OCR読み取り完了：${selectedImages.length}枚の画像から合計 ${allExtracted.length}件 の明細を抽出しました。`
@@ -1325,6 +1335,7 @@
           showStatusMessage(`💻 Windows標準OCRで ${selectedImages.length}枚 の画像を読み取り中...`, "info");
           const localItems = await extractWithLocalWindowsOcr(selectedImages);
           if (localItems.length > 0) {
+            headerExpectedCounts = {};
             setTransactionsWithDictionary(
               localItems,
               `💻 Windows標準OCR読み取り完了：${selectedImages.length}枚の画像から合計 ${localItems.length}件 の明細を抽出しました。`
@@ -1343,7 +1354,7 @@
     }
 
     // Google Cloud Vision API (DOCUMENT_TEXT_DETECTION) 座標パーサー
-    function parseGoogleVisionResponse(resp, imageIndex) {
+    function parseGoogleVisionResponse(resp, imageIndex, metaOut = null) {
       const page = resp?.fullTextAnnotation?.pages?.[0];
       if (!page) return [];
 
@@ -1505,10 +1516,27 @@
       });
 
       let headerBottomY = 0;
+      let headerYear = null;
+      let headerMonth = null;
+      let headerTotalCount = null;
 
       rawLines.forEach((line) => {
         line.words.sort((a, b) => a.xMin - b.xMin);
         const fullText = line.words.map((w) => w.text).join("").replace(/\s+/g, "");
+
+        // ヘッダーの月表示（例：「2026/03 - 全 99 件」）から正確な年・月・全件数を取得
+        const headerYmMatch = fullText.match(/(20\d{2})[\/\-](\d{1,2})[\-ー―–—・\.]*全(\d+)件/);
+        if (headerYmMatch) {
+          headerYear = parseInt(headerYmMatch[1], 10);
+          headerMonth = parseInt(headerYmMatch[2], 10);
+          headerTotalCount = parseInt(headerYmMatch[3], 10);
+          if (metaOut && headerTotalCount > 0) {
+            metaOut.headerInfo = {
+              ym: `${headerYear}/${String(headerMonth).padStart(2, "0")}`,
+              totalCount: headerTotalCount
+            };
+          }
+        }
 
         if (/利用ポイント|利用金額合計|楽天ペイご利用履歴|全\d+件/.test(fullText)) {
           if (line.cy + line.h > headerBottomY) {
@@ -1532,16 +1560,84 @@
       });
 
       const bodyLines = parsedLines.filter((l) => l.y > headerBottomY + 5).sort((a, b) => a.y - b.y);
-      const dateRegex = /(20\d{2})\s*[\/\-]\s*(\d{1,2})\s*[\/\-]\s*(\d{1,2})\s*[\(（]?[月火水木金土日]?[\)）]?/;
-      const dateMarkers = [];
+      const dateRegex = /(20\d{2})\s*[\/\-]\s*(\d{1,2})\s*[\/\-]\s*(\d{1,2})\s*[\(（]?([月火水木金土日])?[\)）]?/;
+      const weekdayMap = { 日: 0, 月: 1, 火: 2, 水: 3, 木: 4, 金: 5, 土: 6 };
+      const currentYear = new Date().getFullYear();
+      const rawDateMarkers = [];
+
       bodyLines.forEach((l) => {
         if (l.kind === "left") {
           const m = l.text.match(dateRegex);
           if (m) {
-            const formattedDate = `${m[1]}/${m[2].padStart(2, "0")}/${m[3].padStart(2, "0")}`;
-            dateMarkers.push({ y: l.y, date: formattedDate });
+            rawDateMarkers.push({
+              y: l.y,
+              year: parseInt(m[1], 10),
+              month: parseInt(m[2], 10),
+              day: parseInt(m[3], 10),
+              weekdayChar: m[4] || ""
+            });
           }
         }
+      });
+
+      // 曜日とカレンダーが一致する年かどうかを検証するヘルパー
+      const matchesWeekday = (y, mo, d, dowChar) => {
+        if (!dowChar || weekdayMap[dowChar] === undefined) return false;
+        const dt = new Date(y, mo - 1, d);
+        return dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d && dt.getDay() === weekdayMap[dowChar];
+      };
+
+      // 3段階の年自動補正（2026→2016 等の薄いグレー文字OCR誤読対策）
+      // 段階1: ヘッダーの「YYYY/MM - 全N件」と曜日照合による補正
+      rawDateMarkers.forEach((dm) => {
+        dm.verified = false;
+        if (headerYear && dm.month === headerMonth) {
+          // 楽天ペイ履歴は月単位表示のため、ヘッダー年を最優先（曜日がある場合は念のため整合確認）
+          if (!dm.weekdayChar || matchesWeekday(headerYear, dm.month, dm.day, dm.weekdayChar)) {
+            dm.year = headerYear;
+            dm.verified = true;
+            return;
+          }
+        }
+        // 段階2: 曜日（月〜日）と実カレンダーの照合（ヘッダーが画面外でも機能）
+        if (dm.weekdayChar) {
+          if (matchesWeekday(dm.year, dm.month, dm.day, dm.weekdayChar)) {
+            dm.verified = true;
+            return;
+          }
+          // 読み取った年が曜日と矛盾する場合、現在年周辺やOCR誤読候補（+10年など）から一致する年を探索
+          const candidates = [];
+          if (headerYear) candidates.push(headerYear);
+          candidates.push(currentYear, currentYear - 1, currentYear + 1, dm.year + 10, currentYear - 2, currentYear - 3);
+          const uniqueCandidates = [...new Set(candidates)].filter((y) => y >= 2016 && y <= currentYear + 1);
+          for (const candY of uniqueCandidates) {
+            if (matchesWeekday(candY, dm.month, dm.day, dm.weekdayChar)) {
+              dm.year = candY;
+              dm.verified = true;
+              break;
+            }
+          }
+        }
+      });
+
+      // 段階3: 同一画像内の多数決（検証済みの年を優先）で残った外れ値の年を統一
+      const yearVotes = {};
+      rawDateMarkers.forEach((dm) => {
+        yearVotes[dm.year] = (yearVotes[dm.year] || 0) + (dm.verified ? 3 : 1);
+      });
+      const dominantYearEntry = Object.entries(yearVotes).sort((a, b) => b[1] - a[1])[0];
+      const dominantYear = dominantYearEntry ? parseInt(dominantYearEntry[0], 10) : null;
+
+      const dateMarkers = rawDateMarkers.map((dm) => {
+        let finalYear = dm.year;
+        if (!dm.verified && dominantYear && finalYear !== dominantYear) {
+          // 曜日が未取得または不一致の外れ値のみ、同一画像の多数決年に統一
+          if (!dm.weekdayChar || !matchesWeekday(finalYear, dm.month, dm.day, dm.weekdayChar)) {
+            finalYear = dominantYear;
+          }
+        }
+        const formattedDate = `${finalYear}/${String(dm.month).padStart(2, "0")}/${String(dm.day).padStart(2, "0")}`;
+        return { y: dm.y, date: formattedDate };
       });
 
       let avgCardHeight = pageW * 0.42;
@@ -1599,6 +1695,7 @@
     // =========================================================================
     function clearAllTransactions() {
       transactions = [];
+      headerExpectedCounts = {};
       generatedCsvFiles = [];
       listFilterMode = "all";
       document.getElementById("extractionResultNotice").classList.add("hidden");
@@ -1788,6 +1885,52 @@
       renderTransactionsList();
     }
 
+    function renderHeaderCountAlert(includedList) {
+      const bar = document.getElementById("headerCountAlertBar");
+      if (!bar) return;
+
+      const entries = Object.entries(headerExpectedCounts).sort((a, b) => a[0].localeCompare(b[0]));
+      if (entries.length === 0 || transactions.length === 0) {
+        bar.classList.add("hidden");
+        bar.innerHTML = "";
+        return;
+      }
+
+      const results = entries.map(([ym, expected]) => {
+        const actual = includedList.filter((t) => String(t.date || "").startsWith(ym + "/")).length;
+        return { ym, expected, actual, diff: actual - expected };
+      });
+
+      const hasMismatch = results.some((r) => r.diff !== 0);
+      bar.classList.remove("hidden");
+
+      if (hasMismatch) {
+        bar.className = "rounded-xl p-3 text-xs space-y-1.5 bg-red-500/10 border-2 border-[var(--error)] text-[var(--foreground)]";
+        const linesHtml = results
+          .map((r) => {
+            if (r.diff === 0) {
+              return `<div>✅ <span class="font-mono font-bold">${escapeHtml(r.ym)}</span>：ヘッダー表示 <span class="font-bold">全${r.expected}件</span> と一致（出力対象 ${r.actual}件）</div>`;
+            }
+            const diffText = r.diff < 0 ? `${Math.abs(r.diff)}件 不足` : `${r.diff}件 超過`;
+            return `<div>⚠️ <span class="font-mono font-bold">${escapeHtml(r.ym)}</span>：ヘッダー表示 <span class="font-bold">全${r.expected}件</span> に対し、現在の出力対象は <span class="font-bold">${r.actual}件</span>（<span class="font-bold text-[var(--error)]">${diffText}</span>）</div>`;
+          })
+          .join("");
+        bar.innerHTML = `
+          <div class="font-bold text-[var(--error)]">⚠️ ヘッダーの全件数と読み取り明細の件数が一致していません</div>
+          <div class="space-y-0.5">${linesHtml}</div>
+          <p class="text-[11px] text-[var(--muted-foreground)]">
+            ※スクショの撮り漏れ・重複チェックの未解除・金額変更／取消済み（¥0）明細などが含まれていないかご確認ください。チェックを切り替えると自動で再判定されます。
+          </p>
+        `;
+      } else {
+        bar.className = "rounded-xl p-3 text-xs bg-emerald-500/10 border border-emerald-500/50 text-emerald-700 dark:text-emerald-300 font-semibold";
+        const summaryText = results
+          .map((r) => `${r.ym}（出力対象 ${r.actual}件 ＝ ヘッダー全${r.expected}件）`)
+          .join(" / ");
+        bar.innerHTML = `✅ 件数一致：${escapeHtml(summaryText)}`;
+      }
+    }
+
     function renderTransactionsList() {
       const container = document.getElementById("transactionsListContainer");
       const includedList = transactions.filter((t) => t.included !== false);
@@ -1806,6 +1949,9 @@
       document.getElementById("summaryTotalAmount").textContent = `¥${totalAmount.toLocaleString()}`;
       document.getElementById("summaryFileCount").textContent =
         fileCount > 1 ? `${fileCount}個 (自動分割)` : `${fileCount}個`;
+
+      // 黒帯ヘッダーの「全N件」と現在の出力対象件数を照合
+      renderHeaderCountAlert(includedList);
 
       // 重複チェックバー制御
       const dupBar = document.getElementById("duplicateAlertBar");
