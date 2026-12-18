@@ -177,11 +177,11 @@
         <div class="flex flex-wrap items-center gap-4 pt-2 border-t border-[var(--border)] text-xs">
           <label class="flex items-center gap-1.5 cursor-pointer">
             <input id="syncSameStoreCheckbox" type="checkbox" checked class="accent-[var(--primary)] w-4 h-4" />
-            <span>同じ「取引先」のカテゴリ変更を他の行にも連動させる</span>
+            <span>手動変更時の初期値：同じ取引先にも適用</span>
           </label>
           <label class="flex items-center gap-1.5 cursor-pointer">
             <input id="autoLearnDictCheckbox" type="checkbox" checked class="accent-[var(--primary)] w-4 h-4" />
-            <span>承認時に「取引先 → 大項目・中項目」を辞書へ自動保存する</span>
+            <span>手動変更時の初期値：辞書へ登録・更新</span>
           </label>
           <label class="flex items-center gap-1.5 cursor-pointer">
             <input id="prefixCategoryToStoreCheckbox" type="checkbox" checked class="accent-[var(--primary)] w-4 h-4" />
@@ -533,6 +533,7 @@
     let selectedImages = [];
     let transactions = [];
     let headerExpectedCounts = {}; // { "2026/03": 99 } 黒帯ヘッダーから取得した月ごとの全件数
+    let pendingCategoryAction = null; // { txId, applySameStore, registerDict } 手動カテゴリ変更時の選択バー状態
     let generatedCsvFiles = [];
     let listFilterMode = "all"; // "all" | "dup" | "included"
     let listSortField = "date"; // "image" | "date" | "amount"
@@ -1696,6 +1697,7 @@
     function clearAllTransactions() {
       transactions = [];
       headerExpectedCounts = {};
+      pendingCategoryAction = null;
       generatedCsvFiles = [];
       listFilterMode = "all";
       document.getElementById("extractionResultNotice").classList.add("hidden");
@@ -2017,7 +2019,7 @@
         .map(({ tx, idx }) => {
           const isIncluded = tx.included !== false;
           const badgeClass =
-            tx.matchSource === "辞書一致"
+            tx.matchSource === "辞書一致" || tx.matchSource === "辞書登録済"
               ? "bg-[var(--primary)]/15 text-[var(--primary)] border border-[var(--primary)]/30"
               : tx.matchSource === "手動変更" || tx.matchSource === "連動変更"
               ? "bg-[var(--secondary)] text-[var(--foreground)] font-bold"
@@ -2052,6 +2054,69 @@
 
           // CSV先頭に付与されるタグのプレビュー
           const effectiveTag = tx.subCategory ? tx.subCategory : tx.category;
+
+          // この行で手動カテゴリ変更直後の選択バーを表示するか判定
+          let actionBarHtml = "";
+          if (pendingCategoryAction && pendingCategoryAction.txId === tx.id) {
+            const storeName = (tx.store || "").trim();
+            const sameStoreCount = storeName
+              ? transactions.filter((t, i) => i !== idx && (t.store || "").trim() === storeName).length
+              : 0;
+            const catLabel = tx.subCategory ? `${tx.category} / ${tx.subCategory}` : tx.category;
+            actionBarHtml = `
+              <div class="mt-1 pt-2 border-t border-dashed border-[var(--primary)]/50 bg-[var(--primary)]/5 rounded-lg p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <span class="font-bold text-[var(--primary)]">💡 変更の反映先を選択（${escapeHtml(catLabel)}）：</span>
+                  ${
+                    sameStoreCount > 0
+                      ? `
+                      <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium">
+                        <input
+                          type="checkbox"
+                          ${pendingCategoryAction.applySameStore ? "checked" : ""}
+                          onchange="togglePendingCategoryOption('applySameStore', this.checked)"
+                          class="accent-[var(--primary)] w-4 h-4"
+                        />
+                        <span>同じ店舗名の他 <b>${sameStoreCount}件</b> にも適用</span>
+                      </label>
+                    `
+                      : ""
+                  }
+                  ${
+                    storeName
+                      ? `
+                      <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium">
+                        <input
+                          type="checkbox"
+                          ${pendingCategoryAction.registerDict ? "checked" : ""}
+                          onchange="togglePendingCategoryOption('registerDict', this.checked)"
+                          class="accent-[var(--primary)] w-4 h-4"
+                        />
+                        <span>辞書に登録・更新</span>
+                      </label>
+                    `
+                      : ""
+                  }
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0 justify-end">
+                  <button
+                    type="button"
+                    onclick="applyPendingCategoryAction(${idx})"
+                    class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-bold text-xs shadow-sm hover:opacity-95"
+                  >
+                    ✓ 適用
+                  </button>
+                  <button
+                    type="button"
+                    onclick="dismissPendingCategoryAction()"
+                    class="px-2.5 py-1.5 rounded-lg bg-[var(--secondary)] text-[var(--secondary-foreground)] font-semibold text-xs hover:opacity-90"
+                  >
+                    この行だけ
+                  </button>
+                </div>
+              </div>
+            `;
+          }
 
           return `
             <div class="bg-[var(--card)] border ${cardBorderClass} rounded-xl p-3 space-y-2 transition-opacity ${isIncluded ? "" : "opacity-50"}">
@@ -2132,6 +2197,7 @@
                   </button>
                 </div>
               </div>
+              ${actionBarHtml}
             </div>
           `;
         })
@@ -2144,45 +2210,103 @@
       renderTransactionsList();
     }
 
+    function openPendingCategoryActionForRow(idx) {
+      const tx = transactions[idx];
+      if (!tx) return;
+      const storeName = (tx.store || "").trim();
+      if (!storeName) {
+        pendingCategoryAction = null;
+        return;
+      }
+      // 同じ行で大項目→中項目と続けて変更している場合は、ユーザーの選択状態を維持する
+      if (pendingCategoryAction && pendingCategoryAction.txId === tx.id) {
+        return;
+      }
+      const syncDefault = document.getElementById("syncSameStoreCheckbox")?.checked ?? true;
+      const dictDefault = document.getElementById("autoLearnDictCheckbox")?.checked ?? true;
+      pendingCategoryAction = {
+        txId: tx.id,
+        applySameStore: syncDefault,
+        registerDict: dictDefault
+      };
+    }
+
+    function togglePendingCategoryOption(field, checked) {
+      if (!pendingCategoryAction) return;
+      pendingCategoryAction[field] = checked;
+    }
+
+    function applyPendingCategoryAction(idx) {
+      const tx = transactions[idx];
+      if (!tx || !pendingCategoryAction) {
+        pendingCategoryAction = null;
+        renderTransactionsList();
+        return;
+      }
+      const storeName = (tx.store || "").trim();
+      const { applySameStore, registerDict } = pendingCategoryAction;
+
+      if (applySameStore && storeName) {
+        transactions.forEach((t, i) => {
+          if (i !== idx && (t.store || "").trim() === storeName) {
+            t.category = tx.category;
+            t.subCategory = tx.subCategory;
+            t.matchSource = "連動変更";
+            t.skipAutoLearn = !registerDict;
+          }
+        });
+      }
+
+      if (registerDict && storeName) {
+        const existing = dictionary.find((d) => d.keyword === storeName);
+        if (existing) {
+          existing.category = tx.category;
+          existing.subCategory = tx.subCategory || "";
+        } else {
+          dictionary.unshift({
+            keyword: storeName,
+            category: tx.category,
+            subCategory: tx.subCategory || ""
+          });
+        }
+        tx.matchSource = "辞書登録済";
+        tx.skipAutoLearn = false;
+        saveState();
+        renderDictionarySettings();
+      } else {
+        tx.skipAutoLearn = true;
+      }
+
+      pendingCategoryAction = null;
+      renderTransactionsList();
+    }
+
+    function dismissPendingCategoryAction() {
+      pendingCategoryAction = null;
+      renderTransactionsList();
+    }
+
     function handleMajorCategoryChange(idx, newMajor) {
       if (!transactions[idx]) return;
-      const targetStore = transactions[idx].store;
       const validSubs = getSubCategoriesForMajor(newMajor);
       const nextSub = validSubs.includes(transactions[idx].subCategory) ? transactions[idx].subCategory : "";
 
       transactions[idx].category = newMajor;
       transactions[idx].subCategory = nextSub;
       transactions[idx].matchSource = "手動変更";
+      transactions[idx].skipAutoLearn = true;
 
-      if (document.getElementById("syncSameStoreCheckbox").checked && targetStore) {
-        transactions.forEach((t, i) => {
-          if (i !== idx && t.store === targetStore) {
-            t.category = newMajor;
-            t.subCategory = nextSub;
-            t.matchSource = "連動変更";
-          }
-        });
-      }
+      openPendingCategoryActionForRow(idx);
       renderTransactionsList();
     }
 
     function handleSubCategoryChange(idx, newSub) {
       if (!transactions[idx]) return;
-      const targetStore = transactions[idx].store;
-      const currentMajor = transactions[idx].category;
-
       transactions[idx].subCategory = newSub;
       transactions[idx].matchSource = "手動変更";
+      transactions[idx].skipAutoLearn = true;
 
-      if (document.getElementById("syncSameStoreCheckbox").checked && targetStore) {
-        transactions.forEach((t, i) => {
-          if (i !== idx && t.store === targetStore) {
-            t.category = currentMajor;
-            t.subCategory = newSub;
-            t.matchSource = "連動変更";
-          }
-        });
-      }
+      openPendingCategoryActionForRow(idx);
       renderTransactionsList();
     }
 
@@ -2227,6 +2351,8 @@
       const autoLearn = document.getElementById("autoLearnDictCheckbox").checked;
       if (autoLearn) {
         exportTargets.forEach((tx) => {
+          // 手動変更で「この行だけ（辞書登録しない）」を選んだ行は辞書を上書きしない
+          if (tx.skipAutoLearn) return;
           const store = (tx.store || "").trim();
           if (!store) return;
           const existing = dictionary.find((d) => d.keyword === store);
